@@ -1,5 +1,5 @@
 import { PROVIDERS, listModels } from "./providers.js";
-import { loadSettings, saveSettings, activeConfig, configProblem, webAccess } from "./settings.js";
+import { loadSettings, saveSettings, activeConfig, configProblem, webAccess, clampSteps } from "./settings.js";
 import { runAgent, systemPrompt, repair } from "./agent.js";
 import { compact } from "./context.js";
 import { githubTools, webTools, repoProblem, loadInstructions, loadRepoSkills } from "./tools.js";
@@ -13,6 +13,7 @@ const $ = (id) => document.getElementById(id);
 let settings = loadSettings();
 let chat = null;
 let running = null; // AbortController while the agent works
+const queued = []; // messages sent while it works
 
 function saveChat() {
   try {
@@ -37,7 +38,7 @@ function newChat({ repo = "", branch = "" } = {}) {
   const config = activeConfig(settings);
   chat = {
     id: crypto.randomUUID(), title: "", updated: Date.now(), provider: config.id, model: config.model,
-    web: webEnabled(), repo, branch, system: "", history: [], log: [], repoSkills: [],
+    web: webEnabled(), repo, branch, system: "", history: [], log: [], repoSkills: [], staged: {},
   };
   saveChat();
   renderLog();
@@ -68,7 +69,7 @@ const chatSkills = () => (chat.repoSkills ?? []).map((skill) => ({ ...skill, git
 
 function chatTools() {
   return [
-    ...githubTools(chatGithub(), confirmChange),
+    ...githubTools(chatGithub(), confirmChange, (chat.staged ??= {})),
     ...skillTools(confirmChange, chatSkills()),
     ...(chat.web ? webTools(webAccess(settings)) : []),
   ];
@@ -99,6 +100,26 @@ function toolView(entry) {
   details.append(element("summary", "", `${entry.name}${target}`), element("pre", "", entry.output ?? "Running…"));
   if (entry.isError) details.classList.add("failed");
   return details;
+}
+
+function summarizeGroup(group) {
+  const calls = [...group.querySelectorAll(":scope > .tool")];
+  const failed = calls.filter((c) => c.classList.contains("failed")).length;
+  const last = calls.at(-1).querySelector("summary").textContent;
+  group.firstChild.textContent = `${calls.length} tool call${calls.length > 1 ? "s" : ""}` +
+    `${failed ? `, ${failed} failed` : ""} · ${last}`;
+  group.classList.toggle("failed", failed > 0);
+}
+
+/** Consecutive tool calls share one folded group. */
+function appendTool(entry) {
+  const last = $("log").lastElementChild;
+  const group = last?.classList.contains("group") ? last : append(element("details", "group"));
+  if (!group.firstChild) group.append(element("summary"));
+  const view = toolView(entry);
+  group.append(view);
+  summarizeGroup(group);
+  return view;
 }
 
 function note(text, kind = "note") {
@@ -132,17 +153,24 @@ const ui = {
     note(text);
   },
   usage: renderUsage,
+  user(text) {
+    record({ type: "user", text });
+    append(element("div", "msg user", text));
+    renderWorking();
+  },
   tool(call) {
     const { path, query, url, name } = call.input ?? {};
     const entry = { type: "tool", name: call.name, input: { path, query, url, name } };
     record(entry);
-    const node = append(toolView(entry));
+    const node = appendTool(entry);
     return {
       done(output, isError) {
         entry.output = output.slice(0, 2000);
         entry.isError = isError;
         node.querySelector("pre").textContent = entry.output;
         node.classList.toggle("failed", isError);
+        summarizeGroup(node.parentElement);
+        renderStaged();
       },
     };
   },
@@ -155,7 +183,7 @@ function renderLog() {
     note(problem ? `Open Settings to get started. ${problem}` : "Ready.");
   }
   for (const entry of chat.log) {
-    if (entry.type === "tool") append(toolView(entry));
+    if (entry.type === "tool") appendTool(entry);
     else append(element("div", `msg ${entry.type}`, entry.text));
   }
   $("chat-repo").hidden = chat.log.length > 0;
@@ -163,6 +191,18 @@ function renderLog() {
   $("branch").value = chat.branch;
   renderStatus();
   renderUsage();
+  renderStaged();
+}
+
+function renderStaged() {
+  const count = Object.keys(chat.staged ?? {}).length;
+  $("staged").hidden = !count;
+  $("staged-text").textContent = `${count} file${count > 1 ? "s" : ""} changed, not committed`;
+}
+
+function renderWorking() {
+  const waiting = queued.length ? ` ${queued.length} message${queued.length > 1 ? "s" : ""} waiting for the next step.` : "";
+  $("working").textContent = `Working…${waiting}`;
 }
 
 const short = (tokens) => (tokens < 1000 ? String(tokens) : `${Math.round(tokens / 1000)}k`);
@@ -190,6 +230,10 @@ function renderStatus() {
 // ---- Sending ----
 
 function confirmChange({ title, message, detail }) {
+  if (settings.autoApprove) {
+    ui.note(`Approved automatically: ${title.replace(/\?$/, "")}`);
+    return Promise.resolve(true);
+  }
   const dialog = $("confirm");
   $("confirm-title").textContent = title;
   $("confirm-message").textContent = message;
@@ -213,7 +257,9 @@ function confirmChange({ title, message, detail }) {
 
 function setBusy(busy) {
   $("working").hidden = !busy;
-  $("send").hidden = busy;
+  renderWorking();
+  $("commit").disabled = busy;
+  $("discard").disabled = busy;
   $("stop").hidden = !busy;
   $("new-chat").disabled = busy;
   $("compact").disabled = busy;
@@ -223,7 +269,13 @@ function setBusy(busy) {
 
 async function send() {
   const text = $("input").value.trim();
-  if (!text || running) return;
+  if (!text) return;
+  if (running) {
+    queued.push(text);
+    $("input").value = "";
+    renderWorking();
+    return;
+  }
   const config = activeConfig(settings);
   const problem = configProblem(config);
   if (problem) return openSettings(problem);
@@ -246,7 +298,7 @@ async function send() {
     if (first) await startChat(running.signal);
     await runAgent({
       chat, config, text, ui, save: saveChat,
-      tools: chatTools(),
+      tools: chatTools(), maxSteps: settings.maxSteps, queued, background: settings.background,
       signal: running.signal,
     });
   } catch (error) {
@@ -265,8 +317,45 @@ async function send() {
     ui.endText();
     running = null;
     setBusy(false);
+    restoreQueued();
+    renderStaged();
     saveChat();
   }
+}
+
+/** Messages the agent never got to go back in the box. */
+function restoreQueued() {
+  if (queued.length) $("input").value = [$("input").value, ...queued.splice(0)].filter(Boolean).join("\n");
+}
+
+// The Commit and Discard buttons, for changes the agent left uncommitted.
+async function commitStaged() {
+  if (running) return;
+  const message = prompt("Commit message", "Update from MobileAgent")?.trim();
+  if (!message) return;
+  running = new AbortController();
+  setBusy(true);
+  try {
+    const commit = chatTools().find((t) => t.name === "commit_changes");
+    if (!commit) throw new Error("Add your GitHub token in Settings first.");
+    ui.note(await commit.run({ message }, running.signal));
+  } catch (error) {
+    note(error.name === "AbortError" ? "Stopped." : error.message, "error");
+  } finally {
+    running = null;
+    setBusy(false);
+    restoreQueued();
+    renderStaged();
+    saveChat();
+  }
+}
+
+function discardStaged() {
+  if (running || !confirm("Discard all uncommitted changes?")) return;
+  chat.staged = {};
+  ui.note("Discarded the uncommitted changes.");
+  renderStaged();
+  saveChat();
 }
 
 /** Builds the system prompt, which then stays the same for the whole chat. */
@@ -313,6 +402,7 @@ async function compactNow() {
   } finally {
     running = null;
     setBusy(false);
+    restoreQueued();
     saveChat();
     renderUsage();
   }
@@ -378,6 +468,9 @@ function openSettings(message = "") {
   showProvider();
   showSkills();
   $("web").checked = draft.web;
+  $("max-steps").value = draft.maxSteps;
+  $("auto-approve").checked = draft.autoApprove;
+  $("background").checked = draft.background;
   $("github-token").value = draft.githubToken;
   $("settings-error").textContent = message;
   $("settings").showModal();
@@ -413,6 +506,9 @@ $("settings-form").addEventListener("submit", (event) => {
   event.preventDefault();
   readProvider();
   draft.web = $("web").checked;
+  draft.maxSteps = clampSteps($("max-steps").value);
+  draft.autoApprove = $("auto-approve").checked;
+  draft.background = $("background").checked;
   draft.githubToken = $("github-token").value.trim();
   const config = activeConfig(draft);
   const badUrl = PROVIDERS[config.id].baseUrl === null && config.baseUrl &&
@@ -476,7 +572,8 @@ function showChats() {
     const remove = element("button", "", "Delete");
     remove.type = "button";
     remove.addEventListener("click", () => {
-      if (!confirm(`Delete "${chatTitle(saved)}"? This can't be undone.`)) return;
+      const lost = Object.keys(saved.staged ?? {}).length ? " Its uncommitted changes will be lost." : "";
+      if (!confirm(`Delete "${chatTitle(saved)}"? This can't be undone.${lost}`)) return;
       removeChat(saved.id);
       if (saved.id === chat.id) {
         chat = null;
@@ -502,6 +599,8 @@ for (const node of document.querySelectorAll(".origin")) node.textContent = loca
 $("open-settings").addEventListener("click", () => openSettings());
 $("new-chat").addEventListener("click", () => newChat());
 $("compact").addEventListener("click", compactNow);
+$("commit").addEventListener("click", commitStaged);
+$("discard").addEventListener("click", discardStaged);
 $("chat-repo").addEventListener("submit", (event) => {
   event.preventDefault();
   $("input").focus();

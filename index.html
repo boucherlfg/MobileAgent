@@ -26,6 +26,12 @@
 
   <main id="log" aria-live="polite"></main>
 
+  <div id="staged" hidden>
+    <span id="staged-text"></span>
+    <button id="discard" type="button">Discard</button>
+    <button id="commit" type="button">Commit</button>
+  </div>
+
   <p id="working" role="status" hidden>Working…</p>
 
   <div id="context" hidden>
@@ -71,6 +77,14 @@
 
       <label>Context window (tokens) <input id="context-window" type="number" inputmode="numeric" min="1000" placeholder="detect automatically"></label>
       <p class="hint">The chat is compacted into a summary when it reaches three quarters of this.</p>
+
+      <h3>Agent</h3>
+      <label>Max steps per message <input id="max-steps" type="number" inputmode="numeric" min="1" max="500"></label>
+      <label class="check"><input id="auto-approve" type="checkbox"> Auto-approve commits and skills</label>
+      <p class="hint">With this on, nothing asks you first. A malicious web page or file could get the agent to push code or save a skill, and a push to a deployed branch goes live.</p>
+
+      <label class="check"><input id="background" type="checkbox"> Run reads and web requests in the background</label>
+      <p class="hint">The agent keeps working while they run. Edits and commits still run one at a time. Small models may handle this poorly.</p>
 
       <h3>Web</h3>
       <label class="check"><input id="web" type="checkbox"> Web search and fetch</label>

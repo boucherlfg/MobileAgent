@@ -7,8 +7,10 @@ function defaults() {
   for (const [id, p] of Object.entries(PROVIDERS)) {
     providers[id] = { apiKey: "", model: p.defaultModel, baseUrl: p.defaultUrl ?? "", context: "" };
   }
-  return { provider: "ollama-cloud", providers, web: false, githubToken: "" };
+  return { provider: "ollama-cloud", providers, web: false, githubToken: "", maxSteps: 25, autoApprove: false, background: false };
 }
+
+export const clampSteps = (value) => Math.min(500, Math.max(1, Math.round(Number(value)) || 25));
 
 export function loadSettings() {
   const base = defaults();
@@ -26,6 +28,9 @@ export function loadSettings() {
   }
   base.githubToken = saved.githubToken ?? saved.github?.token ?? "";
   base.web = saved.web === true;
+  base.autoApprove = saved.autoApprove === true;
+  base.background = saved.background === true;
+  base.maxSteps = clampSteps(saved.maxSteps);
   if (PROVIDERS[saved.provider]) base.provider = saved.provider;
   return base;
 }

@@ -99,7 +99,7 @@ await page.route(/^(https:|http:\/\/localhost:11434)/, async (route) => {
   await route.fulfill(next);
 });
 
-const idle = () => page.locator("#send").waitFor({ state: "visible" });
+const idle = () => page.locator("#stop").waitFor({ state: "hidden" });
 const say = async (text) => { await page.fill("#input", text); await page.click("#send"); };
 // A new chat asks for agent.md, then AGENTS.md, then the .agent/skills folder.
 const none = () => [json({ message: "Not Found" }, 404), json({ message: "Not Found" }, 404), json({ message: "Not Found" }, 404)];
@@ -161,18 +161,34 @@ await page.fill("#github-token", "ghp_test");
 await saveSettings();
 await page.fill("#repo", "me/project");
 
-// Tool loop with an approved commit
+// Edits are staged, then committed together in one approved commit
 const content = Buffer.from("héllo world\n").toString("base64");
+const blob = (sha, text) => json({ type: "file", encoding: "base64", sha, content: Buffer.from(text).toString("base64") });
 queue.push(
   ...none(),
-  aTool("edit_file", { path: "a.txt", old_text: "world", new_text: "there", message: "Update greeting" }),
-  json({ type: "file", encoding: "base64", sha: "abc", content }),
-  json({ commit: { sha: "1234567890" } }),
+  aTool("edit_files", { edits: [
+    { path: "a.txt", old_text: "world", new_text: "there" },
+    { path: "b.sh", old_text: "one", new_text: "two" },
+    { path: "a.txt", old_text: "héllo", new_text: "salut" },
+  ] }),
+  blob("sha-a", "héllo world\n"),
+  blob("sha-b", "one\n"),
+  aTool("commit_changes", { message: "Update greeting" }),
+  json({ default_branch: "main" }),
+  json({ object: { sha: "head1" } }),
+  json({ tree: { sha: "tree1" } }),
+  json({ tree: [
+    { path: "a.txt", type: "blob", mode: "100644", sha: "sha-a" },
+    { path: "b.sh", type: "blob", mode: "100755", sha: "sha-b" },
+  ] }),
+  json({ sha: "tree2" }),
+  json({ sha: "1234567890" }),
+  json({}),
   aText("Done. <img src=x onerror=alert(1)>"),
 );
 await say("change the greeting");
 await page.click("#confirm-yes");
-await page.getByText("Done.").waitFor();
+await page.getByText("Done. <img").waitFor();
 await idle();
 assert.match(sent[0].url, /contents\/agent\.md$/);
 assert.match(sent[1].url, /contents\/AGENTS\.md$/);
@@ -183,23 +199,39 @@ assert.equal(sent[0].headers["anthropic-dangerous-direct-browser-access"], "true
 assert.equal(sent[0].body.model, "claude-opus-5-6");
 assert.equal(sent[0].body.fallbacks, "default");
 assert.equal(sent[1].headers.authorization, "Bearer ghp_test");
-assert.equal(Buffer.from(sent[2].body.content, "base64").toString(), "héllo there\n");
+assert.equal(sent.filter((r) => r.url.includes("api.github.com") && r.method !== "GET").length, 3, "one commit");
+const tree = sent.find((r) => r.method === "POST" && r.url.endsWith("/git/trees")).body;
+assert.equal(tree.base_tree, "tree1");
+assert.deepEqual(tree.tree.map((e) => [e.path, e.mode, e.content]),
+  [["a.txt", "100644", "salut there\n"], ["b.sh", "100755", "two\n"]]);
+assert.deepEqual(sent.find((r) => r.method === "PATCH").body, { sha: "1234567890" });
 assert.equal(sent[3].body.messages[1].content[0].signature, "SIG");
-assert.match(sent[3].body.messages[2].content[0].content, /Committed a.txt/);
+assert.match(sent.at(-1).body.messages.at(-1).content[0].content, /Committed 2 files as 1234567/);
 assert.equal(await page.locator("#log img").count(), 0, "model output must stay text");
+assert.equal(await page.locator("#log details.group").count(), 1, "consecutive calls fold together");
+assert.match(await page.locator("#log details.group > summary").textContent(), /2 tool calls · commit_changes/);
+assert.ok(await page.locator("#staged").isHidden());
 
 // The repository belongs to the chat: fixed once started, asked again in a new one
 assert.ok(await page.locator("#chat-repo").isHidden());
 assert.match(await page.textContent("#status-line"), /me\/project/);
 
-// A rejected commit writes nothing; a path cannot escape the contents endpoint
+// Staged changes wait; a rejected commit writes nothing, and they can be discarded
 let before = sent.length;
-queue.push(aTool("write_file", { path: "b.txt", content: "x", message: "Add b" }), json({ message: "Not Found" }, 404), aText("Not written."));
-await say("add b");
+queue.push(
+  aTool("write_file", { path: "c.txt", content: "x" }), json({ message: "Not Found" }, 404),
+  aTool("commit_changes", { message: "Add c" }), json({ default_branch: "main" }),
+  aText("Not written."),
+);
+await say("add c");
 await page.click("#confirm-no");
 await page.getByText("Not written.").waitFor();
 await idle();
-assert.equal(sent.slice(before).filter((r) => r.method === "PUT").length, 0);
+assert.equal(sent.slice(before).filter((r) => r.url.includes("api.github.com") && r.method !== "GET").length, 0);
+assert.match(await page.textContent("#staged-text"), /1 file changed, not committed/);
+page.once("dialog", (d) => d.accept());
+await page.click("#discard");
+assert.ok(await page.locator("#staged").isHidden());
 
 before = sent.length;
 queue.push(aTool("read_file", { path: "../../../user" }), aText("Refused path."));
@@ -412,6 +444,69 @@ assert.equal(sent[before + 3].url, "http://localhost:11434/api/experimental/web_
 assert.match(sent[before + 2].body.messages.at(-1).content, /Headline\nhttps:\/\/example.com\/a/);
 assert.match(sent[before + 4].body.messages.at(-1).content, /ollama signin/);
 assert.ok((await page.locator("#log summary").allTextContents()).includes("web_search news"));
+
+// A message sent while the agent works reaches it at the next step
+await page.click("#new-chat");
+await page.fill("#repo", "");
+let finish;
+const slow = new Promise((resolve) => { finish = resolve; });
+await page.route("**/chat/completions", async (route) => {
+  await slow;
+  await route.fallback();
+}, { times: 1 });
+before = sent.length;
+queue.push(oText("Doing it the first way."), oText("Switched."));
+await say("do it");
+await say("no, the other way");
+assert.match(await page.textContent("#working"), /1 message waiting/);
+finish();
+await page.getByText("Switched.").waitFor();
+await idle();
+assert.equal(sent[before + 1].body.messages.at(-1).content, "no, the other way");
+
+// Step limit and auto-approve
+await page.click("#open-settings");
+await page.fill("#max-steps", "1");
+await page.check("#auto-approve");
+await saveSettings();
+queue.push(oTool("save_skill", { name: "auto", description: "d", instructions: "i" }));
+await say("save a skill");
+await page.getByText("Stopped after 1 steps.").waitFor();
+await idle();
+assert.equal(await page.locator("#confirm").isVisible(), false);
+assert.equal(await page.getByText("Approved automatically: Save the skill").count(), 1);
+await page.click("#open-settings");
+await page.fill("#max-steps", "25");
+await page.uncheck("#auto-approve");
+await saveSettings();
+await page.evaluate(() => localStorage.removeItem("mobileagent.skills"));
+
+// Background calls: the model carries on, then gets the result when it arrives
+await page.click("#open-settings");
+await page.check("#background");
+await saveSettings();
+await page.click("#new-chat");
+await page.fill("#repo", "me/project");
+let deliver;
+const fileHeld = new Promise((resolve) => { deliver = resolve; });
+await page.route("**/contents/slow.txt", async (route) => {
+  if (route.request().method() === "OPTIONS") return route.fallback();
+  await fileHeld;
+  await route.fulfill(json({ type: "file", encoding: "base64", sha: "s", content: Buffer.from("slow data").toString("base64") }));
+});
+before = sent.length;
+queue.push(...none(), oTool("read_file", { path: "slow.txt" }), oText("Waiting on it."), oText("Got slow data."));
+await say("read the slow file");
+await page.getByText("Waiting on it.").waitFor(); // the model was not blocked
+assert.match(sent.at(-1).body.messages.at(-1).content, /Running in the background/);
+deliver();
+await page.getByText("Got slow data.").waitFor();
+await idle();
+assert.match(sent.at(-1).body.messages.at(-1).content, /not from the user[\s\S]*slow data/);
+await page.unroute("**/contents/slow.txt");
+await page.click("#open-settings");
+await page.uncheck("#background");
+await saveSettings();
 
 // Context meter and automatic compaction
 const oUsage = (text, tokens) => sse([

@@ -179,7 +179,10 @@ function repoClient(github) {
   async function call(url, { signal, ...init } = {}) {
     const response = await fetch(url, {
       ...init, signal, cache: "no-store",
-      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${github.token}` },
+      headers: {
+        accept: "application/vnd.github+json", authorization: `Bearer ${github.token}`,
+        ...(init.body && { "content-type": "application/json" }),
+      },
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -209,96 +212,215 @@ function repoClient(github) {
   };
 }
 
-/** confirm({title, message, detail}) resolves to true if the user approves. */
-export function githubTools(github, confirm) {
+const cleanPath = (path) => {
+  encodePath(path); // rejects "." and ".."
+  return String(path).split("/").filter(Boolean).join("/");
+};
+
+/**
+ * Edits are held in `staged` ({path: {content, base}}, where base is the blob the
+ * edit started from, or null for a new file) until they are committed together.
+ * confirm({title, message, detail}) resolves to true if the user approves.
+ */
+export function githubTools(github, confirm, staged = {}) {
   const repo = repoClient(github);
   if (!repo) return [];
   const { root, call, getFile } = repo;
+  const pending = (path) => (Object.hasOwn(staged, path) ? staged[path] : null);
 
-  async function commit({ path, content, message, sha, detail }, signal) {
+  /** The file as it would be committed: {text, base}, or null if there is none. */
+  async function current(path, signal) {
+    const held = pending(path);
+    if (held) return { text: held.content, base: held.base };
+    try {
+      const { text, sha } = await getFile(path, signal);
+      return { text, base: sha };
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  const stagedSummary = (paths) =>
+    `Staged ${paths.join(", ")}. Not committed yet: call commit_changes when all edits are done.`;
+
+  /** Applies exact replacements in order; stages nothing unless all of them work. */
+  async function replace(edits, signal) {
+    const files = new Map();
+    for (const [index, edit] of edits.entries()) {
+      const where = edits.length > 1 ? `Edit ${index + 1}: ` : "";
+      const path = cleanPath(edit.path);
+      const file = files.get(path) ?? await current(path, signal);
+      if (!file) throw new Error(`${where}${path} does not exist.`);
+      const parts = file.text.split(edit.old_text);
+      if (!edit.old_text || parts.length !== 2) {
+        throw new Error(`${where}old_text must appear exactly once in ${path}; found ${edit.old_text ? parts.length - 1 : 0} matches.`);
+      }
+      files.set(path, { text: parts.join(edit.new_text), base: file.base });
+    }
+    for (const [path, file] of files) staged[path] = { content: file.text, base: file.base };
+    return stagedSummary([...files.keys()]);
+  }
+
+  async function readTree(sha, signal) {
+    const tree = await call(`${root}/git/trees/${encodeURIComponent(sha)}?recursive=1`, { signal });
+    return { entries: new Map(tree.tree.map((e) => [e.path, e])), truncated: tree.truncated };
+  }
+
+  /** Commits every staged file as one commit. */
+  async function commitAll(message, signal) {
+    const paths = Object.keys(staged);
+    if (!paths.length) throw new Error("There are no staged changes.");
+    const post = (url, body, method = "POST") => call(url, { method, signal, body: JSON.stringify(body) });
+    const branch = github.branch || (await call(root, { signal })).default_branch;
+    const refPath = `heads/${encodePath(branch)}`;
+
     const approved = await confirm({
-      title: `Commit to ${github.repo}${github.branch ? ` (${github.branch})` : ""}?`,
-      message: `${sha ? "Change" : "Create"} ${path}: ${message}`,
-      detail,
+      title: `Commit ${paths.length} file${paths.length > 1 ? "s" : ""} to ${github.repo} (${branch})?`,
+      message,
+      detail: paths.map((p) => `=== ${staged[p].base ? "change" : "create"} ${p}\n${staged[p].content}`).join("\n\n"),
     });
     signal.throwIfAborted();
-    if (!approved) throw new Error("The user rejected this change.");
-    const result = await call(`${root}/contents/${encodePath(path)}`, {
-      method: "PUT", signal,
-      body: JSON.stringify({
-        message, content: toBase64(content),
-        ...(sha && { sha }), ...(github.branch && { branch: github.branch }),
-      }),
+    if (!approved) throw new Error("The user rejected this commit. The changes are still staged.");
+
+    let head = null;
+    try {
+      head = (await call(`${root}/git/ref/${refPath}`, { signal })).object.sha;
+    } catch (error) {
+      if (error.status !== 409) throw error; // 409: the repository has no commits
+    }
+    if (!head) {
+      // The Git database API can't write to an empty repository, so the first file starts it.
+      const [first] = paths;
+      await post(`${root}/contents/${encodePath(first)}`, {
+        message, content: toBase64(staged[first].content), ...(github.branch && { branch }),
+      }, "PUT");
+      delete staged[first];
+      if (paths.length === 1) return `Committed ${first}.`;
+      paths.shift();
+      head = (await call(`${root}/git/ref/${refPath}`, { signal })).object.sha;
+    }
+
+    const { tree: base } = await call(`${root}/git/commits/${head}`, { signal });
+    const { entries, truncated } = await readTree(base.sha, signal);
+    const changedUpstream = [];
+    for (const path of paths) {
+      let sha = entries.get(path)?.sha ?? null;
+      if (!sha && truncated) sha = (await remoteFile(path, signal))?.sha ?? null;
+      if (sha !== staged[path].base) changedUpstream.push(path);
+    }
+    if (changedUpstream.length) {
+      throw new Error(`Changed on GitHub since you read them: ${changedUpstream.join(", ")}. ` +
+        "Call discard_changes for each, read it again and redo the edit.");
+    }
+    const { sha: tree } = await post(`${root}/git/trees`, {
+      base_tree: base.sha,
+      // Keep the file mode, so that scripts stay executable.
+      tree: paths.map((path) => ({ path, mode: entries.get(path)?.mode ?? "100644", type: "blob", content: staged[path].content })),
     });
-    return `Committed ${path} as ${result.commit.sha.slice(0, 7)}.`;
+    const { sha } = await post(`${root}/git/commits`, { message, tree, parents: [head] });
+    // Not forced: if the branch moved meanwhile, this fails and nothing is lost.
+    await post(`${root}/git/refs/${refPath}`, { sha }, "PATCH");
+    for (const path of paths) delete staged[path];
+    return `Committed ${paths.length} file${paths.length > 1 ? "s" : ""} as ${sha.slice(0, 7)}.`;
+  }
+
+  async function remoteFile(path, signal) {
+    try {
+      return await getFile(path, signal);
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
   }
 
   return [
     {
       name: "list_files",
-      description: "List every file path in the repository.",
+      description: "List every file path in the repository, including staged new files.",
       schema: schema({}),
       async run(_, signal) {
         const branch = github.branch || (await call(root, { signal })).default_branch;
-        let tree;
+        let files = [];
+        let truncated = false;
         try {
-          tree = await call(`${root}/git/trees/${encodeURIComponent(branch)}?recursive=1`, { signal });
+          const tree = await readTree(branch, signal);
+          files = [...tree.entries.values()].filter((e) => e.type === "blob").map((e) => e.path);
+          truncated = tree.truncated;
         } catch (error) {
-          if (error.status === 409) return "The repository is empty.";
-          throw error;
+          if (error.status !== 409) throw error;
         }
-        const paths = tree.tree.filter((e) => e.type === "blob").map((e) => e.path).join("\n");
-        const partial = tree.truncated || paths.length > MAX_CHARS;
-        return (paths.slice(0, MAX_CHARS) || "No files.") + (partial ? "\n[list truncated]" : "");
+        const paths = [...new Set([...files, ...Object.keys(staged)])].join("\n");
+        const partial = truncated || paths.length > MAX_CHARS;
+        return (paths.slice(0, MAX_CHARS) || "The repository is empty.") + (partial ? "\n[list truncated]" : "");
       },
     },
     {
       name: "read_file",
-      description: "Read one text file.",
+      description: "Read one text file, with any staged changes.",
       schema: schema({ path: string("Path from the repository root.") }),
       async run({ path }, signal) {
-        const { text } = await getFile(path, signal);
+        const clean = cleanPath(path);
+        const text = pending(clean)?.content ?? (await getFile(clean, signal)).text;
         return text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n[file truncated]` : text;
       },
     },
     {
       name: "edit_file",
-      description: "Replace one exact piece of text in an existing file and commit it.",
+      description: "Replace one exact piece of text in an existing file. The change is staged, not committed.",
       schema: schema({
         path: string("Path from the repository root."),
         old_text: string("Text to replace. Must appear exactly once."),
         new_text: string("Replacement text."),
-        message: string("Commit message."),
       }),
-      async run({ path, old_text, new_text, message }, signal) {
-        const { sha, text } = await getFile(path, signal);
-        const parts = text.split(old_text);
-        if (!old_text || parts.length !== 2) {
-          throw new Error(`old_text must appear exactly once; found ${old_text ? parts.length - 1 : 0} matches.`);
-        }
-        return commit({
-          path, message, sha, content: parts.join(new_text),
-          detail: `--- remove\n${old_text}\n\n+++ add\n${new_text}`,
-        }, signal);
-      },
+      run: (input, signal) => replace([input], signal),
+    },
+    {
+      name: "edit_files",
+      description: "Make many exact text replacements at once, in one or several files. Either all are staged or none.",
+      schema: schema({
+        edits: {
+          type: "array",
+          description: "The replacements, applied in order.",
+          items: schema({
+            path: string("Path from the repository root."),
+            old_text: string("Text to replace. Must appear exactly once."),
+            new_text: string("Replacement text."),
+          }),
+        },
+      }),
+      run: ({ edits }, signal) => replace(edits, signal),
     },
     {
       name: "write_file",
-      description: "Create a file, or replace its whole content, and commit it.",
+      description: "Create a file, or replace its whole content. The change is staged, not committed.",
       schema: schema({
         path: string("Path from the repository root."),
         content: string("Complete new content."),
-        message: string("Commit message."),
       }),
-      async run({ path, content, message }, signal) {
-        let sha;
-        try {
-          ({ sha } = await getFile(path, signal));
-        } catch (error) {
-          if (error.status !== 404) throw error;
-        }
-        return commit({ path, content, message, sha, detail: content }, signal);
+      async run({ path, content }, signal) {
+        const clean = cleanPath(path);
+        const file = await current(clean, signal);
+        staged[clean] = { content, base: file?.base ?? null };
+        return stagedSummary([clean]);
       },
+    },
+    {
+      name: "discard_changes",
+      description: "Drop the staged change to one file.",
+      schema: schema({ path: string("Path from the repository root.") }),
+      async run({ path }) {
+        const clean = cleanPath(path);
+        if (!pending(clean)) throw new Error(`Nothing is staged for ${clean}.`);
+        delete staged[clean];
+        return `Discarded the staged change to ${clean}.`;
+      },
+    },
+    {
+      name: "commit_changes",
+      description: "Commit all staged changes as one commit. Call it once, after all related edits.",
+      schema: schema({ message: string("Commit message.") }),
+      run: ({ message }, signal) => commitAll(message, signal),
     },
   ];
 }

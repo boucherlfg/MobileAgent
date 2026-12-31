@@ -7,8 +7,13 @@ An agent harness that is a static web page. There is no server and no build step
 - Built mainly for **Ollama**. **Ollama Cloud** is the default and needs nothing installed.
 - Choose a provider in **Settings**: Ollama, Anthropic, OpenAI, Google Gemini, OpenRouter, or any
   OpenAI-compatible server. The choice, and a key and model per provider, are saved in the browser.
+- The agent's edits are held in the browser and pushed as **one commit**. It can make many
+  replacements in one step. **Commit** and **Discard** buttons handle anything left over.
+- Send a message while the agent works to redirect it at its next step, or press **Stop**.
+- Settings has a step limit, an auto-approve option, and can run file reads and web requests in
+  the background so the agent keeps working.
 - Optionally connect GitHub: save a token in Settings, then enter a repository and branch in each new chat. The agent can list, read, edit and create files.
-  Each change is a commit that you approve first.
+  Each commit needs your approval unless auto-approve is on.
 - The chat survives a page reload. Changing provider or model starts a new chat.
 
 ## Run it
