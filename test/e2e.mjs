@@ -322,8 +322,51 @@ assert.equal(sent[before + 4].url, "https://api.github.com/repos/me/project/cont
 const repoPrompt = sent[before + 5].body.messages[0].content;
 assert.match(repoPrompt, /- haiku: Write a haiku about it\./);
 assert.match(repoPrompt, /- deploy: Ship it safely/);
-assert.equal(sent[before + 5].body.messages.at(-1).content, "# Deploy\n\nRun the checks first.");
+assert.equal(sent[before + 7].body.messages.at(-1).content, "# Deploy\n\nRun the checks first.");
 await page.getByText("Loaded 2 skills from .agent/skills").waitFor();
+
+// Over the limit is reported, a browser skill hides a repository one, and Stop just stops
+await page.evaluate(() => localStorage.setItem("mobileagent.skills",
+  JSON.stringify([{ name: "s0", description: "Mine", instructions: "Browser version." }])));
+await page.click("#new-chat");
+await page.fill("#repo", "me/project");
+before = sent.length;
+queue.push(
+  json({ message: "Not Found" }, 404),
+  json({ message: "Not Found" }, 404),
+  json(Array.from({ length: 21 }, (_, i) => ({ type: "file", name: `s${i}.md`, path: `.agent/skills/s${i}.md` }))),
+  ...Array.from({ length: 20 }, () => skillFile("Theirs.\n")),
+  oText("Listed."),
+);
+await say("list skills");
+await page.getByText("Listed.").waitFor();
+await idle();
+await page.getByText("Skipped 1 more skill file").waitFor();
+const listed = sent.at(-1).body.messages[0].content;
+assert.match(listed, /- s0: Mine/);
+assert.doesNotMatch(listed, /- s0: Theirs/);
+assert.match(listed, /- s1: Theirs/);
+await page.evaluate(() => localStorage.removeItem("mobileagent.skills"));
+
+await page.click("#new-chat");
+await page.fill("#repo", "me/project");
+let release;
+const held = new Promise((resolve) => { release = resolve; });
+await page.route("**/contents/.agent/skills", async (route) => {
+  await held;
+  await route.abort().catch(() => {});
+});
+queue.push(json({ message: "Not Found" }, 404), json({ message: "Not Found" }, 404));
+const asked = page.waitForRequest("**/contents/.agent/skills");
+await say("stop me");
+await asked;
+await page.click("#stop");
+await idle();
+release();
+await page.unroute("**/contents/.agent/skills");
+await page.getByText("Stopped.").waitFor();
+assert.equal(await page.getByText("Could not load the skills").count(), 0);
+assert.equal(await page.inputValue("#input"), "stop me");
 
 await page.click("#new-chat");
 assert.equal(await page.inputValue("#repo"), "");

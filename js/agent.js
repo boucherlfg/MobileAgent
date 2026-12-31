@@ -17,9 +17,10 @@ export function systemPrompt({ github, web, skills, repoSkills = [], instruction
     prompt += "\n\nSaved skills. When one fits the request, load it with use_skill first:\n" +
       skills.map((s) => `- ${s.name}: ${s.description}`).join("\n");
   }
-  if (repoSkills.length) {
+  const inRepoOnly = repoSkills.filter((r) => !skills.some((s) => s.name === r.name));
+  if (inRepoOnly.length) {
     prompt += `\n\nSkills in this repository, in .agent/skills. When one fits the request, load it with use_skill first:\n` +
-      repoSkills.map((s) => `- ${s.name}: ${s.description}`).join("\n");
+      inRepoOnly.map((s) => `- ${s.name}: ${s.description}`).join("\n");
   }
   if (instructions) {
     prompt += `\n\nThe repository's ${instructions.path} gives instructions for this project. Follow them:\n\n${instructions.text}`;

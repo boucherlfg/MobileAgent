@@ -279,10 +279,16 @@ async function startChat(signal) {
     throw error;
   }
   if (instructions) ui.note(`Loaded ${instructions.path}`);
-  chat.repoSkills = await loadRepoSkills(chatGithub(), signal).catch((error) => {
+  const { skills: repoSkills, skipped } = await loadRepoSkills(chatGithub(), signal).catch((error) => {
+    if (signal.aborted) {
+      error.restoreInput = true;
+      throw error;
+    }
     ui.note(`Could not load the skills in .agent/skills: ${error.message}`);
-    return [];
+    return { skills: [], skipped: 0 };
   });
+  chat.repoSkills = repoSkills;
+  if (skipped) ui.note(`Skipped ${skipped} more skill file${skipped > 1 ? "s" : ""} in .agent/skills: only the first ${repoSkills.length} are loaded.`);
   if (chat.repoSkills.length) {
     ui.note(`Loaded ${chat.repoSkills.length} skill${chat.repoSkills.length > 1 ? "s" : ""} from .agent/skills`);
   }

@@ -72,19 +72,22 @@ function skillParts(text) {
 
 /**
  * The skills in the chat's repository without their instructions, so that they
- * cost little context: [{name, description, path}]. Read one with readRepoSkill.
+ * cost little context: {skills: [{name, description, path}], skipped}, where
+ * skipped counts the files over the limit. Read a skill with readRepoSkill.
  */
 export async function loadRepoSkills(github, signal) {
   const repo = repoClient(github);
-  if (!repo) return [];
+  const none = { skills: [], skipped: 0 };
+  if (!repo) return none;
   let entries;
   try {
     entries = await repo.getDirectory(SKILLS_DIR, signal);
   } catch (error) {
-    if (error.status === 404) return []; // this repository has no skills
+    if (error.status === 404) return none; // this repository has no skills
     throw error;
   }
-  const files = entries.filter((e) => e.type === "file" && /\.md$/i.test(e.name)).slice(0, MAX_REPO_SKILLS);
+  const markdown = entries.filter((e) => e.type === "file" && /\.md$/i.test(e.name));
+  const files = markdown.slice(0, MAX_REPO_SKILLS);
   const skills = [];
   // One at a time: a burst of parallel requests would get rate limited sooner.
   for (const file of files) {
@@ -97,7 +100,7 @@ export async function loadRepoSkills(github, signal) {
       if (error.status !== 404) throw error; // deleted while we were looking
     }
   }
-  return skills;
+  return { skills, skipped: markdown.length - files.length };
 }
 
 /** The instructions in one skill file of the repository, without its front matter. */
