@@ -88,7 +88,8 @@ export async function loadRepoSkills(github, signal) {
   const skills = await Promise.all(files.map(async (file) => {
     try {
       const { text } = await repo.getFile(file.path, signal);
-      const { description } = skillParts(text.slice(0, MAX_SKILL_CHARS));
+      // The description comes from the top of the file, so the rest can be left out.
+      const { description } = skillParts(text.slice(0, 4000));
       return { name: file.name.replace(/\.md$/i, ""), description, path: file.path };
     } catch (error) {
       if (error.status === 404) return null; // deleted while we were looking
@@ -103,9 +104,11 @@ export async function readRepoSkill(github, path, signal) {
   const repo = repoClient(github);
   if (!repo) throw new Error("This chat has no repository, so its skills can't be read.");
   const { text } = await repo.getFile(path, signal);
-  const { instructions } = skillParts(text.slice(0, MAX_SKILL_CHARS));
+  const { instructions } = skillParts(text);
   if (!instructions) throw new Error(`The skill file ${path} has no instructions.`);
-  return instructions;
+  return instructions.length > MAX_SKILL_CHARS
+    ? `${instructions.slice(0, MAX_SKILL_CHARS)}\n[file truncated]`
+    : instructions;
 }
 
 /**
