@@ -279,10 +279,17 @@ async function startChat(signal) {
     throw error;
   }
   if (instructions) ui.note(`Loaded ${instructions.path}`);
+  chat.repoSkills = await loadRepoSkills(chatGithub(), signal).catch((error) => {
+    note(`Could not load the skills in .agent/skills: ${error.message}`, "error");
+    return [];
+  });
+  if (chat.repoSkills.length) {
+    ui.note(`Loaded ${chat.repoSkills.length} skill${chat.repoSkills.length > 1 ? "s" : ""} from .agent/skills`);
+  }
   chat.web = webEnabled();
   chat.system = systemPrompt({
     github: chatGithub(), web: chat.web,
-    skills: loadSkills(), instructions,
+    skills: loadSkills(), repoSkills: chat.repoSkills, instructions,
   });
 }
 
