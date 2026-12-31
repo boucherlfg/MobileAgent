@@ -294,7 +294,7 @@ assert.equal(await page.locator("#skills details").count(), 0);
 await page.click("#cancel-settings");
 
 // Skills in .agent/skills: listed from their files, read only when loaded
-const file = (text) => json({ type: "file", encoding: "base64", sha: "s", content: Buffer.from(text).toString("base64") });
+const skillFile = (text) => json({ type: "file", encoding: "base64", sha: "s", content: Buffer.from(text).toString("base64") });
 const deploy = "---\ndescription: Ship it safely\n---\n# Deploy\n\nRun the checks first.\n";
 await page.click("#new-chat");
 await page.fill("#repo", "me/project");
@@ -307,10 +307,10 @@ queue.push(
     { type: "file", name: "deploy.md", path: ".agent/skills/deploy.md" },
     { type: "dir", name: "old", path: ".agent/skills/old" },
   ]),
-  file("Write a haiku about it.\n"),
-  file(deploy),
+  skillFile("Write a haiku about it.\n"),
+  skillFile(deploy),
   oTool("use_skill", { name: "deploy" }),
-  file(deploy),
+  skillFile(deploy),
   oText("Shipped."),
 );
 await say("how do I deploy?");
