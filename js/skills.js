@@ -1,5 +1,7 @@
 // Skills are named instructions the agent can save and load again in any chat.
-// They live in this browser.
+// They live in this browser, or in the chat repository's .agent/skills folder.
+
+import { readRepoSkill } from "./tools.js";
 
 const KEY = "mobileagent.skills";
 
