@@ -14,7 +14,8 @@
 <body>
   <header>
     <div class="title"><strong>MobileAgent</strong><span id="status-line"></span></div>
-    <button id="new-chat" type="button">New chat</button>
+    <button id="open-chats" type="button">Chats</button>
+    <button id="new-chat" type="button">New</button>
     <button id="open-settings" type="button">Settings</button>
   </header>
 
@@ -91,6 +92,13 @@
         <button type="submit" class="primary">Save</button>
       </menu>
     </form>
+  </dialog>
+
+  <dialog id="chats">
+    <h2>Chats</h2>
+    <ul id="chat-list"></ul>
+    <p class="hint" id="no-chats">No saved chats yet.</p>
+    <menu><button id="close-chats" type="button">Close</button></menu>
   </dialog>
 
   <dialog id="confirm">

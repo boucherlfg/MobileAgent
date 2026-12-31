@@ -29,6 +29,12 @@ One-time setup: repository Settings → Pages → Source: **GitHub Actions**.
   and description and load it when it fits. Skills are stored in the browser; view or delete them in
   Settings.
 
+## Chats
+
+**Chats** lists earlier conversations to reopen, rename or delete. Each keeps its repository,
+provider, model and web access, and reopening one switches the settings back to them. Chats are stored in the
+browser, so they are lost if its site data is cleared, and they can contain your file contents.
+
 ## Context and compaction
 
 A bar above the message box shows how much of the model's context window is left. At 75% used, the

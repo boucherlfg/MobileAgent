@@ -361,6 +361,26 @@ queue.push(oUsage("MANUAL SUMMARY", 100));
 await page.click("#compact");
 await page.getByText("Compacted the conversation.", { exact: true }).waitFor();
 
+// Earlier chats can be reopened, renamed and deleted
+await page.click("#open-chats");
+const rows = page.locator("#chat-list li");
+const count = await rows.count();
+assert.ok(count >= 4);
+const first = rows.filter({ hasText: "change the greeting" });
+page.once("dialog", (d) => d.accept("Greeting fix"));
+await first.getByText("Rename").click();
+await page.getByText("Greeting fix").click();
+assert.match(await page.textContent("#status-line"), /Anthropic .*claude-opus-5-6 · me\/project/);
+await page.getByText("Done. <img").waitFor();
+await page.reload();
+await page.getByText("Done. <img").waitFor();
+await page.click("#open-chats");
+page.once("dialog", (d) => d.accept());
+await rows.filter({ hasText: "Greeting fix" }).getByText("Delete").click();
+assert.equal(await rows.count(), count - 1);
+await page.click("#close-chats");
+assert.equal(await page.locator("#log .msg.user").count(), 0, "deleting the open chat starts a new one");
+
 // Phone layout: nothing scrolls sideways and controls are big enough to tap
 await page.setViewportSize({ width: 320, height: 640 });
 const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
@@ -374,11 +394,18 @@ assert.ok(await fits());
 assert.deepEqual(await small(), []);
 assert.equal((await page.locator("#settings").boundingBox()).width, 320);
 await page.click("#cancel-settings");
+await page.click("#open-chats");
+assert.ok(await fits());
+assert.deepEqual(await small(), []);
+await page.click("#close-chats");
 await page.setViewportSize({ width: 390, height: 780 });
 
 assert.deepEqual(errors, []);
 assert.equal(queue.length, 0);
 if (process.env.SHOTS) {
+  await page.click("#open-chats");
+  await page.screenshot({ path: join(process.env.SHOTS, "chats.png") });
+  await page.click("#close-chats");
   await page.fill("#repo", "boucherlfg/MobileAgent");
   await page.screenshot({ path: join(process.env.SHOTS, "chat.png") });
   await page.click("#open-settings");

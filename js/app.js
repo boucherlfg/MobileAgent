@@ -4,45 +4,72 @@ import { runAgent, systemPrompt, repair } from "./agent.js";
 import { compact } from "./context.js";
 import { githubTools, webTools, repoProblem, loadInstructions } from "./tools.js";
 import { loadSkills, deleteSkill, skillTools } from "./skills.js";
+import {
+  chatTitle, currentChat, getChat, listChats, migrateOldChat, putChat, removeChat, renameChat,
+} from "./chats.js";
 
-const CHAT_KEY = "mobileagent.chat";
 const $ = (id) => document.getElementById(id);
 
 let settings = loadSettings();
-let chat = loadChat();
+let chat = null;
 let running = null; // AbortController while the agent works
-
-function loadChat() {
-  try {
-    return JSON.parse(localStorage.getItem(CHAT_KEY));
-  } catch {
-    return null;
-  }
-}
 
 function saveChat() {
   try {
-    localStorage.setItem(CHAT_KEY, JSON.stringify(chat));
+    putChat(chat);
   } catch {
-    note("This chat is too large to save. It will be lost if you close the page.", "error");
+    note("Browser storage is full, so this chat can't be saved. Delete old chats to make room.", "error");
   }
 }
 
-// A conversation belongs to one provider and model: history formats
+// A chat keeps the provider, model and web access it started with: history formats
 // differ between providers, and models can't reuse each other's reasoning.
-function chatIdentity() {
+function matchesSettings() {
   const config = activeConfig(settings);
-  return JSON.stringify([config.id, config.baseUrl, config.model, config.context, Boolean(settings.githubToken), settings.web && webAccess(settings)?.base]);
+  return chat.provider === config.id && chat.model === config.model && (!chat.history.length || chat.web === webEnabled());
 }
+
+const webEnabled = () => settings.web && Boolean(webAccess(settings));
 
 /** repo and branch are chosen per chat and fixed once its first message is sent. */
 function newChat({ repo = "", branch = "" } = {}) {
-  chat = { identity: chatIdentity(), repo, branch, system: "", history: [], log: [] };
+  if (chat && !chat.log.length) removeChat(chat.id);
+  const config = activeConfig(settings);
+  chat = {
+    id: crypto.randomUUID(), title: "", updated: Date.now(), provider: config.id, model: config.model,
+    web: webEnabled(), repo, branch, system: "", history: [], log: [],
+  };
   saveChat();
   renderLog();
 }
 
+/** Reopens a saved chat, switching the settings to the provider, model and web access it uses. */
+function openChat(id) {
+  const saved = getChat(id);
+  if (!saved || saved.id === chat.id) return;
+  if (!chat.log.length) removeChat(chat.id);
+  chat = saved;
+  if (PROVIDERS[chat.provider]) {
+    settings.provider = chat.provider;
+    settings.providers[chat.provider].model = chat.model;
+    settings.web = chat.web;
+    saveSettings(settings);
+  }
+  repair(chat, activeConfig(settings).kind);
+  saveChat();
+  renderLog();
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
 const chatGithub = () => ({ repo: chat.repo, branch: chat.branch, token: settings.githubToken });
+
+function chatTools() {
+  return [
+    ...githubTools(chatGithub(), confirmChange),
+    ...skillTools(confirmChange),
+    ...(chat.web ? webTools(webAccess(settings)) : []),
+  ];
+}
 
 // ---- Transcript ----
 
@@ -188,6 +215,7 @@ function setBusy(busy) {
   $("new-chat").disabled = busy;
   $("compact").disabled = busy;
   $("open-settings").disabled = busy;
+  $("open-chats").disabled = busy;
 }
 
 async function send() {
@@ -208,17 +236,14 @@ async function send() {
   setBusy(true);
   $("input").value = "";
   const logStart = chat.log.length;
+  chat.updated = Date.now();
   record({ type: "user", text });
   append(element("div", "msg user", text));
   try {
     if (first) await startChat(running.signal);
     await runAgent({
       chat, config, text, ui, save: saveChat,
-      tools: [
-        ...githubTools(chatGithub(), confirmChange),
-        ...skillTools(confirmChange),
-        ...(settings.web ? webTools(webAccess(settings)) : []),
-      ],
+      tools: chatTools(),
       signal: running.signal,
     });
   } catch (error) {
@@ -251,8 +276,9 @@ async function startChat(signal) {
     throw error;
   }
   if (instructions) ui.note(`Loaded ${instructions.path}`);
+  chat.web = webEnabled();
   chat.system = systemPrompt({
-    github: chatGithub(), web: settings.web && Boolean(webAccess(settings)),
+    github: chatGithub(), web: chat.web,
     skills: loadSkills(), instructions,
   });
 }
@@ -264,14 +290,7 @@ async function compactNow() {
   try {
     const config = activeConfig(settings);
     repair(chat, config.kind);
-    await compact({
-      chat, config, signal: running.signal,
-      tools: [
-        ...githubTools(chatGithub(), confirmChange),
-        ...skillTools(confirmChange),
-        ...(settings.web ? webTools(webAccess(settings)) : []),
-      ],
-    });
+    await compact({ chat, config, signal: running.signal, tools: chatTools() });
     ui.note("Compacted the conversation.");
   } catch (error) {
     note(error.name === "AbortError" ? "Stopped." : error.message, "error");
@@ -387,12 +406,14 @@ $("settings-form").addEventListener("submit", (event) => {
   settings = draft;
   saveSettings(settings);
   $("settings").close();
-  if (chat.identity !== chatIdentity()) {
+  if (matchesSettings()) {
+    chat.limit = 0; // look it up again: the server or the setting may have changed
+    saveChat();
+    renderLog();
+  } else {
     const hadMessages = chat.history.length > 0;
     newChat(chat);
-    if (hadMessages) note("Started a new chat for the new settings.");
-  } else {
-    renderLog();
+    if (hadMessages) note("Started a new chat for the new settings. The previous one is under Chats.");
   }
 });
 
@@ -406,6 +427,59 @@ $("forget-keys").addEventListener("click", () => {
   $("settings").close();
   newChat();
 });
+
+// ---- Chat list ----
+
+function showChats() {
+  const chats = listChats();
+  $("chat-list").replaceChildren(...chats.map((saved) => {
+    const item = element("li", saved.id === chat.id ? "current" : "");
+    const open = element("button", "open");
+    open.type = "button";
+    const details = [new Date(saved.updated).toLocaleDateString(), saved.repo, saved.model].filter(Boolean).join(" · ");
+    open.append(element("strong", "", chatTitle(saved)), element("span", "", details));
+    open.addEventListener("click", () => {
+      openChat(saved.id);
+      $("chats").close();
+    });
+
+    const rename = element("button", "", "Rename");
+    rename.type = "button";
+    rename.addEventListener("click", () => {
+      const title = prompt("Chat name", chatTitle(saved))?.trim();
+      if (!title) return;
+      if (saved.id === chat.id) {
+        chat.title = title;
+        saveChat();
+      } else {
+        renameChat(saved.id, title);
+      }
+      showChats();
+    });
+
+    const remove = element("button", "", "Delete");
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      if (!confirm(`Delete "${chatTitle(saved)}"? This can't be undone.`)) return;
+      removeChat(saved.id);
+      if (saved.id === chat.id) {
+        chat = null;
+        newChat();
+      }
+      showChats();
+    });
+
+    item.append(open, rename, remove);
+    return item;
+  }));
+  $("no-chats").hidden = chats.length > 0;
+}
+
+$("open-chats").addEventListener("click", () => {
+  showChats();
+  $("chats").showModal();
+});
+$("close-chats").addEventListener("click", () => $("chats").close());
 
 for (const node of document.querySelectorAll(".origin")) node.textContent = location.origin;
 
@@ -435,9 +509,12 @@ $("input").addEventListener("keydown", (event) => {
   }
 });
 
-if (!chat || chat.identity !== chatIdentity()) {
-  newChat();
-} else {
+migrateOldChat();
+chat = currentChat();
+if (chat && matchesSettings()) {
   repair(chat, activeConfig(settings).kind);
   renderLog();
+} else {
+  chat = null;
+  newChat();
 }

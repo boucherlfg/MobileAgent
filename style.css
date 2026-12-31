@@ -52,6 +52,12 @@ menu { position:sticky; bottom:0; display:flex; gap:8px; padding:12px 0 max(12px
 menu button { flex:1; }
 #skills { display:flex; flex-direction:column; gap:8px; }
 #skills button { margin-bottom:10px; }
+#chat-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px; }
+#chat-list li { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; padding:8px; border:1px solid var(--line); border-radius:12px; }
+#chat-list li.current { border-color:var(--accent); }
+#chat-list button { font-size:14px; }
+#chat-list .open { flex:1 0 100%; min-width:0; text-align:left; display:flex; flex-direction:column; border:0; overflow-wrap:anywhere; }
+#chat-list .open span { color:var(--muted); font-size:12px; }
 .hint { color:var(--muted); font-size:13px; margin:4px 0; }
 .error { color:var(--bad); }
 
