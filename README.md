@@ -28,6 +28,18 @@ One-time setup: repository Settings → Pages → Source: **GitHub Actions**.
 - **Skills:** ask the agent to "save this as a skill". After you approve it, later chats see its name
   and description and load it when it fits. Skills are stored in the browser; view or delete them in
   Settings.
+- **Skills in the repository:** a chat whose repository has a `.agent/skills` folder also gets those
+  skills: one Markdown file per skill, named after the skill. The folder is read when the chat starts,
+  so only their first line or a `description:` in a leading `---` block is listed; the instructions
+  themselves are read when the agent loads the skill. They are listed for that chat only, and edits
+  are committed from the browser like any other file. A browser skill with the same name wins.
+
+  ```md
+  ---
+  description: How releases are cut
+  ---
+  Run npm test, then tag the commit.
+  ```
 
 ## Chats
 
