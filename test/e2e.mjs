@@ -331,7 +331,7 @@ await page.fill("#repo", "me/other");
 await page.fill("#branch", "dev");
 await page.reload();
 assert.equal(await page.inputValue("#repo"), "me/other");
-before = sent.length + 2;
+before = sent.length + 3;
 queue.push(
   ...none(),
   sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "o1", function: { name: "read_file", arguments: '{"path":"a.txt"}' } }] }, finish_reason: "tool_calls" }] }]),
