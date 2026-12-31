@@ -164,9 +164,9 @@ export function webTools(access) {
   ];
 }
 
-/** confirm({title, message, detail}) resolves to true if the user approves. */
-export function githubTools(github, confirm) {
-  if (!github.repo || !github.token || repoProblem(github.repo)) return [];
+/** The repository calls that need no confirmation, or null without a usable repository. */
+function repoClient(github) {
+  if (!github.repo || !github.token || repoProblem(github.repo)) return null;
   const root = `${API}/repos/${github.repo}`;
 
   async function call(url, { signal, ...init } = {}) {
@@ -185,12 +185,28 @@ export function githubTools(github, confirm) {
 
   const ref = () => (github.branch ? `?ref=${encodeURIComponent(github.branch)}` : "");
 
-  async function getFile(path, signal) {
-    const file = await call(`${root}/contents/${encodePath(path)}${ref()}`, { signal });
-    if (Array.isArray(file) || file.type !== "file") throw new Error(`${path} is not a file.`);
-    if (file.encoding !== "base64") throw new Error(`${path} is too large to read (over 1 MB).`);
-    return { sha: file.sha, text: fromBase64(file.content) };
-  }
+  return {
+    root,
+    call,
+    async getFile(path, signal) {
+      const file = await call(`${root}/contents/${encodePath(path)}${ref()}`, { signal });
+      if (Array.isArray(file) || file.type !== "file") throw new Error(`${path} is not a file.`);
+      if (file.encoding !== "base64") throw new Error(`${path} is too large to read (over 1 MB).`);
+      return { sha: file.sha, text: fromBase64(file.content) };
+    },
+    async getDirectory(path, signal) {
+      const list = await call(`${root}/contents/${encodePath(path)}${ref()}`, { signal });
+      if (!Array.isArray(list)) throw new Error(`${path} is not a directory.`);
+      return list;
+    },
+  };
+}
+
+/** confirm({title, message, detail}) resolves to true if the user approves. */
+export function githubTools(github, confirm) {
+  const repo = repoClient(github);
+  if (!repo) return [];
+  const { root, call, getFile } = repo;
 
   async function commit({ path, content, message, sha, detail }, signal) {
     const approved = await confirm({
