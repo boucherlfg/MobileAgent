@@ -21,6 +21,14 @@ Open <http://localhost:8000>. To use it on a phone, host the folder on any stati
 Every push to `main` runs the tests and then deploys to GitHub Pages (`.github/workflows/pages.yml`).
 One-time setup: repository Settings → Pages → Source: **GitHub Actions**.
 
+## Project instructions and skills
+
+- **agent.md:** if the chat's repository has `agent.md` (or `AGENTS.md`) at its root, it is read when
+  the chat starts and followed as instructions. Start a new chat after changing it.
+- **Skills:** ask the agent to "save this as a skill". After you approve it, later chats see its name
+  and description and load it when it fits. Skills are stored in the browser; view or delete them in
+  Settings.
+
 ## Ollama Cloud (works from a phone)
 
 ollama.com refuses calls from web pages, so requests go through a relay you own

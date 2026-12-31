@@ -38,6 +38,23 @@ const schema = (properties) => ({
 // Kept small so that one page doesn't fill a local model's context.
 const MAX_WEB_CHARS = 20_000;
 
+const INSTRUCTION_FILES = ["agent.md", "AGENTS.md"];
+
+/** The project instructions at the repository root: {path, text}, or null if there are none. */
+export async function loadInstructions(github, signal) {
+  const read = githubTools(github).find((t) => t.name === "read_file");
+  if (!read) return null;
+  for (const path of INSTRUCTION_FILES) {
+    try {
+      const text = await read.run({ path }, signal);
+      return { path, text: text.slice(0, MAX_WEB_CHARS) };
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
+  return null;
+}
+
 /**
  * Browsers can't read most sites directly, so this uses Ollama's web service,
  * reached through the user's relay (with an API key) or their own Ollama server.

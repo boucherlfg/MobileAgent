@@ -91,6 +91,7 @@ await page.route(/^(https:|http:\/\/localhost:11434)/, async (route) => {
 
 const idle = () => page.locator("#send").waitFor({ state: "visible" });
 const say = async (text) => { await page.fill("#input", text); await page.click("#send"); };
+const none = () => [json({ message: "Not Found" }, 404), json({ message: "Not Found" }, 404)];
 const saveSettings = () => page.click("#settings-form button[type=submit]");
 
 await page.goto(url);
@@ -152,6 +153,7 @@ await page.fill("#repo", "me/project");
 // Tool loop with an approved commit
 const content = Buffer.from("héllo world\n").toString("base64");
 queue.push(
+  ...none(),
   aTool("edit_file", { path: "a.txt", old_text: "world", new_text: "there", message: "Update greeting" }),
   json({ type: "file", encoding: "base64", sha: "abc", content }),
   json({ commit: { sha: "1234567890" } }),
@@ -161,6 +163,9 @@ await say("change the greeting");
 await page.click("#confirm-yes");
 await page.getByText("Done.").waitFor();
 await idle();
+assert.match(sent[0].url, /contents\/agent\.md$/);
+assert.match(sent[1].url, /contents\/AGENTS\.md$/);
+sent.splice(0, 2);
 assert.equal(sent[0].headers["x-api-key"], "sk-ant-test");
 assert.equal(sent[0].headers["anthropic-dangerous-direct-browser-access"], "true");
 assert.equal(sent[0].body.model, "claude-opus-5-6");
@@ -215,8 +220,9 @@ assert.equal(await page.inputValue("#api-key"), "sk-ant-test", "keys are kept pe
 await page.click("#cancel-settings");
 
 // OpenAI-compatible tool loop, with arguments split across chunks
-before = sent.length;
+before = sent.length + 2;
 queue.push(
+  ...none(),
   sse([
     { choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", extra_content: { sig: 1 }, function: { name: "read_file", arguments: '{"path":' } }] } }] },
     { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }] }, finish_reason: "tool_calls" }] },
@@ -237,14 +243,50 @@ assert.equal(followUp[3].content, "héllo world\n");
 await page.reload();
 await page.getByText("It greets.").waitFor();
 
+// Skills: saved with approval, listed in a later chat, loaded on request, deletable
+const oTool = (name, args) => sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: `s-${name}`, function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: "tool_calls" }] }]);
+const oText = (text) => sse([{ choices: [{ delta: { content: text }, finish_reason: "stop" }] }]);
+await page.click("#new-chat");
+queue.push(oTool("save_skill", { name: "haiku", description: "Write haiku", instructions: "Use 5-7-5." }), oText("Saved it."));
+await say("save a haiku skill");
+await page.click("#confirm-yes");
+await page.getByText("Saved it.").waitFor();
+await idle();
+
+await page.click("#new-chat");
+await page.fill("#repo", "me/project");
+before = sent.length;
+queue.push(
+  json({ type: "file", encoding: "base64", sha: "m", content: Buffer.from("Always answer in French.").toString("base64") }),
+  oTool("use_skill", { name: "haiku" }),
+  oText("Voici."),
+);
+await say("write a haiku");
+await page.getByText("Voici.").waitFor();
+await idle();
+assert.equal(sent[before].url, "https://api.github.com/repos/me/project/contents/agent.md");
+const prompt = sent[before + 1].body.messages[0].content;
+assert.match(prompt, /- haiku: Write haiku/);
+assert.match(prompt, /Always answer in French/);
+assert.equal(sent[before + 2].body.messages.at(-1).content, "Use 5-7-5.");
+await page.getByText("Loaded agent.md").waitFor();
+
+await page.click("#open-settings");
+page.once("dialog", (d) => d.accept());
+await page.click("#skills summary");
+await page.click("#skills button");
+assert.equal(await page.locator("#skills details").count(), 0);
+await page.click("#cancel-settings");
+
 await page.click("#new-chat");
 assert.equal(await page.inputValue("#repo"), "");
 await page.fill("#repo", "me/other");
 await page.fill("#branch", "dev");
 await page.reload();
 assert.equal(await page.inputValue("#repo"), "me/other");
-before = sent.length;
+before = sent.length + 2;
 queue.push(
+  ...none(),
   sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "o1", function: { name: "read_file", arguments: '{"path":"a.txt"}' } }] }, finish_reason: "tool_calls" }] }]),
   json({ type: "file", encoding: "base64", sha: "abc", content }),
   sse([{ choices: [{ delta: { content: "Other repo read." }, finish_reason: "stop" }] }]),
@@ -262,8 +304,9 @@ await page.fill("#api-key", "");
 await page.selectOption("#provider", "openrouter");
 await page.check("#web");
 await saveSettings();
-before = sent.length;
+before = sent.length + 2;
 queue.push(
+  ...none(),
   sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "w1", function: { name: "web_search", arguments: '{"query":"news"}' } }] }, finish_reason: "tool_calls" }] }]),
   json({ results: [{ title: "Headline", url: "https://example.com/a", content: "Body" }] }),
   sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "w2", function: { name: "web_fetch", arguments: '{"url":"https://example.com/a"}' } }] }, finish_reason: "tool_calls" }] }]),

@@ -68,7 +68,11 @@
 
       <h3>GitHub (optional)</h3>
       <label>Token <input id="github-token" type="password" autocomplete="off" spellcheck="false"></label>
-      <p class="hint">Use a fine-grained token with Contents read and write, limited to the repositories you want the agent to use. You pick the repository in each new chat.</p>
+      <p class="hint">Use a fine-grained token with Contents read and write, limited to the repositories you want the agent to use. You pick the repository in each new chat. An <code>agent.md</code> or <code>AGENTS.md</code> at its root is loaded as instructions.</p>
+
+      <h3>Skills</h3>
+      <div id="skills"></div>
+      <p class="hint" id="no-skills">None yet. Ask the agent to save something as a skill.</p>
 
       <p class="hint">Keys are saved unencrypted in this browser and sent only to the service they belong to.</p>
       <p class="error" id="settings-error" role="alert"></p>

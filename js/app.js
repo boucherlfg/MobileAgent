@@ -1,7 +1,8 @@
 import { PROVIDERS, listModels } from "./providers.js";
 import { loadSettings, saveSettings, activeConfig, configProblem, webAccess } from "./settings.js";
 import { runAgent, systemPrompt, repair } from "./agent.js";
-import { githubTools, webTools, repoProblem } from "./tools.js";
+import { githubTools, webTools, repoProblem, loadInstructions } from "./tools.js";
+import { loadSkills, deleteSkill, skillTools } from "./skills.js";
 
 const CHAT_KEY = "mobileagent.chat";
 const $ = (id) => document.getElementById(id);
@@ -62,7 +63,7 @@ function append(node) {
 
 function toolView(entry) {
   const details = element("details", "tool");
-  const subject = entry.input?.path ?? entry.input?.query ?? entry.input?.url;
+  const subject = entry.input?.path ?? entry.input?.query ?? entry.input?.url ?? entry.input?.name;
   const target = subject ? ` ${subject}` : "";
   details.append(element("summary", "", `${entry.name}${target}`), element("pre", "", entry.output ?? "Running…"));
   if (entry.isError) details.classList.add("failed");
@@ -100,8 +101,8 @@ const ui = {
     note(text);
   },
   tool(call) {
-    const { path, query, url } = call.input ?? {};
-    const entry = { type: "tool", name: call.name, input: { path, query, url } };
+    const { path, query, url, name } = call.input ?? {};
+    const entry = { type: "tool", name: call.name, input: { path, query, url, name } };
     record(entry);
     const node = append(toolView(entry));
     return {
@@ -178,8 +179,8 @@ async function send() {
   if (repoProblem(chat.repo)) return note(repoProblem(chat.repo), "error");
   if (chat.repo && !settings.githubToken) return openSettings("Add a GitHub token to use a repository, or clear the repository field.");
 
+  const first = chat.history.length === 0;
   if (!chat.log.length) {
-    chat.system = systemPrompt(chatGithub(), settings.web && Boolean(webAccess(settings)));
     $("log").replaceChildren();
     $("chat-repo").hidden = true;
   }
@@ -190,10 +191,12 @@ async function send() {
   record({ type: "user", text });
   append(element("div", "msg user", text));
   try {
+    if (first) await startChat(running.signal);
     await runAgent({
       chat, config, text, ui, save: saveChat,
       tools: [
         ...githubTools(chatGithub(), confirmChange),
+        ...skillTools(confirmChange),
         ...(settings.web ? webTools(webAccess(settings)) : []),
       ],
       signal: running.signal,
@@ -216,6 +219,22 @@ async function send() {
     setBusy(false);
     saveChat();
   }
+}
+
+/** Builds the system prompt, which then stays the same for the whole chat. */
+async function startChat(signal) {
+  let instructions;
+  try {
+    instructions = await loadInstructions(chatGithub(), signal);
+  } catch (error) {
+    error.restoreInput = true;
+    throw error;
+  }
+  if (instructions) ui.note(`Loaded ${instructions.path}`);
+  chat.system = systemPrompt({
+    github: chatGithub(), web: settings.web && Boolean(webAccess(settings)),
+    skills: loadSkills(), instructions,
+  });
 }
 
 // ---- Settings ----
@@ -252,10 +271,29 @@ function readProvider() {
   own.model = $("model").value.trim();
 }
 
+// Deleting takes effect at once, unlike the other settings.
+function showSkills() {
+  const skills = loadSkills();
+  $("skills").replaceChildren(...skills.map((skill) => {
+    const item = element("details", "tool");
+    const remove = element("button", "", "Delete");
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      if (!confirm(`Delete the skill "${skill.name}"?`)) return;
+      deleteSkill(skill.name);
+      showSkills();
+    });
+    item.append(element("summary", "", `${skill.name}: ${skill.description}`), element("pre", "", skill.instructions), remove);
+    return item;
+  }));
+  $("no-skills").hidden = skills.length > 0;
+}
+
 function openSettings(message = "") {
   draft = structuredClone(settings);
   $("provider").value = draft.provider;
   showProvider();
+  showSkills();
   $("web").checked = draft.web;
   $("github-token").value = draft.githubToken;
   $("settings-error").textContent = message;
