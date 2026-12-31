@@ -27,18 +27,24 @@ const schema = (properties) => ({
   type: "object", properties, required: Object.keys(properties), additionalProperties: false,
 });
 
-/** confirm({title, message, detail}) resolves to true if the user approves. */
-export function skillTools(confirm) {
+/**
+ * repoSkills lists the chat repository's skills: [{name, description, path}].
+ * confirm({title, message, detail}) resolves to true if the user approves.
+ */
+export function skillTools(confirm, repoSkills = []) {
+  const names = () => [...loadSkills(), ...repoSkills].map((s) => s.name).join(", ") || "none";
   return [
     {
       name: "use_skill",
       description: "Load the instructions of a saved skill.",
       schema: schema({ name: string("Skill name.") }),
-      async run({ name }) {
-        const skills = loadSkills();
-        const skill = skills.find((s) => s.name === name);
+      async run({ name }, signal) {
+        const skill = loadSkills().find((s) => s.name === name);
         if (skill) return skill.instructions;
-        throw new Error(`No skill named "${name}". Saved skills: ${skills.map((s) => s.name).join(", ") || "none"}.`);
+        // Read on demand, so that unused skills cost no context.
+        const inRepo = repoSkills.find((s) => s.name === name);
+        if (inRepo) return readRepoSkill(inRepo.github, inRepo.path, signal);
+        throw new Error(`No skill named "${name}". Saved skills: ${names()}.`);
       },
     },
     {
