@@ -280,7 +280,7 @@ async function startChat(signal) {
   }
   if (instructions) ui.note(`Loaded ${instructions.path}`);
   chat.repoSkills = await loadRepoSkills(chatGithub(), signal).catch((error) => {
-    note(`Could not load the skills in .agent/skills: ${error.message}`, "error");
+    ui.note(`Could not load the skills in .agent/skills: ${error.message}`);
     return [];
   });
   if (chat.repoSkills.length) {
