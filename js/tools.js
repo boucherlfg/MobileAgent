@@ -30,6 +30,67 @@ const fromBase64 = (data) => {
   }
 };
 
+const string = (description) => ({ type: "string", description });
+const schema = (properties) => ({
+  type: "object", properties, required: Object.keys(properties), additionalProperties: false,
+});
+
+// Kept small so that one page doesn't fill a local model's context.
+const MAX_WEB_CHARS = 20_000;
+
+/**
+ * Web access goes through the user's Ollama server, which forwards it to
+ * Ollama's web service using its own sign-in. Browsers can't read most sites directly.
+ */
+export function webTools(server) {
+  if (!server) return [];
+
+  async function call(name, input, signal) {
+    let response;
+    try {
+      response = await fetch(`${server}/api/experimental/${name}`, {
+        method: "POST", signal,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      });
+    } catch (error) {
+      if (error.name === "AbortError") throw error;
+      throw new Error(`Could not reach Ollama at ${server}.`);
+    }
+    if (response.status === 401) throw new Error("Ollama is not signed in. Run `ollama signin` on the computer running Ollama.");
+    if (response.status === 404) throw new Error("This Ollama server has no web access. Update Ollama.");
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail = body.error?.message ?? body.error ?? response.statusText;
+      throw new Error(`Ollama ${response.status}: ${detail}`);
+    }
+    return body;
+  }
+
+  const clip = (text, limit) => (text.length > limit ? `${text.slice(0, limit)}\n[truncated]` : text);
+
+  return [
+    {
+      name: "web_search",
+      description: "Search the web. Returns titles, URLs and excerpts.",
+      schema: schema({ query: string("What to search for.") }),
+      async run({ query }, signal) {
+        const { results = [] } = await call("web_search", { query, max_results: 5 }, signal);
+        return results.map((r) => `${r.title}\n${r.url}\n${clip(r.content ?? "", 2000)}`).join("\n\n") || "No results.";
+      },
+    },
+    {
+      name: "web_fetch",
+      description: "Read one web page as text.",
+      schema: schema({ url: string("Address of the page.") }),
+      async run({ url }, signal) {
+        const page = await call("web_fetch", { url }, signal);
+        return clip(`${page.title ?? ""}\n\n${page.content ?? ""}`.trim(), MAX_WEB_CHARS) || "The page has no text.";
+      },
+    },
+  ];
+}
+
 /** confirm({title, message, detail}) resolves to true if the user approves. */
 export function githubTools(github, confirm) {
   if (!github.repo || !github.token || repoProblem(github.repo)) return [];
@@ -75,11 +136,6 @@ export function githubTools(github, confirm) {
     });
     return `Committed ${path} as ${result.commit.sha.slice(0, 7)}.`;
   }
-
-  const string = (description) => ({ type: "string", description });
-  const schema = (properties) => ({
-    type: "object", properties, required: Object.keys(properties), additionalProperties: false,
-  });
 
   return [
     {

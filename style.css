@@ -37,6 +37,8 @@ dialog label { display:flex; flex-direction:column; gap:4px; margin:12px 0 4px; 
 dialog h2 { margin:0 0 8px; font-size:20px; }
 dialog h3 { margin:24px 0 0; font-size:16px; }
 #load-models { width:100%; margin-top:4px; }
+dialog label.check { flex-direction:row; align-items:center; gap:10px; min-height:var(--tap); font-size:16px; }
+.check input { width:22px; height:22px; min-height:0; }
 menu { position:sticky; bottom:0; display:flex; gap:8px; padding:12px 0 max(12px, env(safe-area-inset-bottom)); margin:16px 0 0; background:var(--panel); border-top:1px solid var(--line); }
 menu button { flex:1; }
 .hint { color:var(--muted); font-size:13px; margin:4px 0; }

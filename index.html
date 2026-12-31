@@ -49,6 +49,10 @@
       <button id="load-models" type="button">Load models</button>
       <p class="hint" id="models-status" role="status"></p>
 
+      <h3>Web</h3>
+      <label class="check"><input id="web" type="checkbox"> Web search and fetch</label>
+      <p class="hint">Uses your Ollama server with any provider. Run <code>ollama signin</code> on that computer first. Searches and addresses are sent to ollama.com. A malicious page could trick the model into sending it your files, so leave this off for private work.</p>
+
       <h3>GitHub (optional)</h3>
       <label>Repository <input id="repo" placeholder="owner/name" autocomplete="off" spellcheck="false"></label>
       <label>Branch <input id="branch" placeholder="default branch" autocomplete="off" spellcheck="false"></label>

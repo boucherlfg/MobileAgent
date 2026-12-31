@@ -1,7 +1,7 @@
 import { PROVIDERS, listModels } from "./providers.js";
-import { loadSettings, saveSettings, activeConfig, configProblem } from "./settings.js";
+import { loadSettings, saveSettings, activeConfig, configProblem, ollamaServer } from "./settings.js";
 import { runAgent, systemPrompt, repair } from "./agent.js";
-import { githubTools, repoProblem } from "./tools.js";
+import { githubTools, webTools, repoProblem } from "./tools.js";
 
 const CHAT_KEY = "mobileagent.chat";
 const $ = (id) => document.getElementById(id);
@@ -31,11 +31,11 @@ function saveChat() {
 function chatIdentity() {
   const config = activeConfig(settings);
   const { repo, branch, token } = settings.github;
-  return JSON.stringify([config.id, config.baseUrl, config.model, repo, branch, Boolean(token)]);
+  return JSON.stringify([config.id, config.baseUrl, config.model, repo, branch, Boolean(token), settings.web && ollamaServer(settings)]);
 }
 
 function newChat() {
-  chat = { identity: chatIdentity(), system: systemPrompt(settings.github), history: [], log: [] };
+  chat = { identity: chatIdentity(), system: systemPrompt(settings.github, settings.web && Boolean(ollamaServer(settings))), history: [], log: [] };
   localStorage.removeItem(CHAT_KEY);
   renderLog();
 }
@@ -60,7 +60,8 @@ function append(node) {
 
 function toolView(entry) {
   const details = element("details", "tool");
-  const target = entry.input?.path ? ` ${entry.input.path}` : "";
+  const subject = entry.input?.path ?? entry.input?.query ?? entry.input?.url;
+  const target = subject ? ` ${subject}` : "";
   details.append(element("summary", "", `${entry.name}${target}`), element("pre", "", entry.output ?? "Running…"));
   if (entry.isError) details.classList.add("failed");
   return details;
@@ -97,7 +98,8 @@ const ui = {
     note(text);
   },
   tool(call) {
-    const entry = { type: "tool", name: call.name, input: { path: call.input?.path } };
+    const { path, query, url } = call.input ?? {};
+    const entry = { type: "tool", name: call.name, input: { path, query, url } };
     record(entry);
     const node = append(toolView(entry));
     return {
@@ -122,7 +124,7 @@ function renderLog() {
     else append(element("div", `msg ${entry.type}`, entry.text));
   }
   const config = activeConfig(settings);
-  $("status-line").textContent = [config.label, config.model || "no model", settings.github.repo].filter(Boolean).join(" · ");
+  $("status-line").textContent = [config.label, config.model || "no model", settings.github.repo, settings.web && "web"].filter(Boolean).join(" · ");
 }
 
 // ---- Sending ----
@@ -174,7 +176,10 @@ async function send() {
   try {
     await runAgent({
       chat, config, text, ui, save: saveChat,
-      tools: githubTools(settings.github, confirmChange),
+      tools: [
+        ...githubTools(settings.github, confirmChange),
+        ...(settings.web ? webTools(ollamaServer(settings)) : []),
+      ],
       signal: running.signal,
     });
   } catch (error) {
@@ -229,6 +234,7 @@ function openSettings(message = "") {
   draft = structuredClone(settings);
   $("provider").value = draft.provider;
   showProvider();
+  $("web").checked = draft.web;
   $("repo").value = draft.github.repo;
   $("branch").value = draft.github.branch;
   $("github-token").value = draft.github.token;
@@ -265,6 +271,7 @@ $("load-models").addEventListener("click", async () => {
 $("settings-form").addEventListener("submit", (event) => {
   event.preventDefault();
   readProvider();
+  draft.web = $("web").checked;
   draft.github = {
     repo: $("repo").value.trim(),
     branch: $("branch").value.trim(),

@@ -183,11 +183,33 @@ assert.equal(followUp[3].content, "héllo world\n");
 await page.reload();
 await page.getByText("It greets.").waitFor();
 
+// Web tools go to the Ollama server, whichever provider is selected
+await page.click("#open-settings");
+await page.check("#web");
+await saveSettings();
+before = sent.length;
+queue.push(
+  sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "w1", function: { name: "web_search", arguments: '{"query":"news"}' } }] }, finish_reason: "tool_calls" }] }]),
+  json({ results: [{ title: "Headline", url: "https://example.com/a", content: "Body" }] }),
+  sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "w2", function: { name: "web_fetch", arguments: '{"url":"https://example.com/a"}' } }] }, finish_reason: "tool_calls" }] }]),
+  json({ error: "unauthorized" }, 401),
+  sse([{ choices: [{ delta: { content: "Searched." }, finish_reason: "stop" }] }]),
+);
+await say("search the news");
+await page.getByText("Searched.").waitFor();
+await idle();
+assert.equal(sent[before + 1].url, "http://localhost:11434/api/experimental/web_search");
+assert.equal(sent[before + 1].headers.authorization, undefined, "no provider or GitHub key goes to Ollama");
+assert.equal(sent[before + 3].url, "http://localhost:11434/api/experimental/web_fetch");
+assert.match(sent[before + 2].body.messages.at(-1).content, /Headline\nhttps:\/\/example.com\/a/);
+assert.match(sent[before + 4].body.messages.at(-1).content, /ollama signin/);
+assert.ok((await page.locator("#log summary").allTextContents()).includes("web_search news"));
+
 // Phone layout: nothing scrolls sideways and controls are big enough to tap
 await page.setViewportSize({ width: 320, height: 640 });
 const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const small = () => page.$$eval("button, input, select, textarea", (nodes) =>
-  nodes.filter((n) => n.checkVisibility() && n.getBoundingClientRect().height < 44).map((n) => n.id));
+  nodes.filter((n) => n.checkVisibility() && (n.closest("label.check") ?? n).getBoundingClientRect().height < 44).map((n) => n.id));
 assert.ok(await fits());
 assert.deepEqual(await small(), []);
 await page.click("#open-settings");

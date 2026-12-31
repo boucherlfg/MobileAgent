@@ -34,6 +34,13 @@ One-time setup: repository Settings → Pages → Source: **GitHub Actions**.
 `https://…ts.net` address as the server URL. `OLLAMA_HOST=0.0.0.0` also opens Ollama, which has no
 password, to your local network. Don't expose it to the public internet.
 
+## Web search and fetch
+
+Tick **Web search and fetch** in Settings. Requests go through your Ollama server, which needs
+`ollama signin` (a free ollama.com account), and work with any provider. They use Ollama's
+`/api/experimental/` endpoints, which may change. Searches and page addresses are sent to ollama.com.
+A malicious page could trick the model into leaking file contents through them.
+
 ## Keys
 
 Keys are stored unencrypted in the browser's local storage. Never commit them. Every page on the

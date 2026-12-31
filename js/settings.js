@@ -7,7 +7,7 @@ function defaults() {
   for (const [id, p] of Object.entries(PROVIDERS)) {
     providers[id] = { apiKey: "", model: p.defaultModel, baseUrl: p.defaultUrl ?? "" };
   }
-  return { provider: "ollama", providers, github: { repo: "", branch: "", token: "" } };
+  return { provider: "ollama", providers, web: false, github: { repo: "", branch: "", token: "" } };
 }
 
 export function loadSettings() {
@@ -21,12 +21,18 @@ export function loadSettings() {
   if (!saved) return base;
   for (const id of Object.keys(base.providers)) Object.assign(base.providers[id], saved.providers?.[id]);
   Object.assign(base.github, saved.github);
+  base.web = saved.web === true;
   if (PROVIDERS[saved.provider]) base.provider = saved.provider;
   return base;
 }
 
 export function saveSettings(settings) {
   localStorage.setItem(KEY, JSON.stringify(settings));
+}
+
+/** The Ollama server address without its /v1 suffix, or "" if none is set. */
+export function ollamaServer(settings) {
+  return settings.providers.ollama.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
 }
 
 /** The settings of the selected provider, flattened for use. */
