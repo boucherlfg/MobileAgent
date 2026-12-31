@@ -4,7 +4,7 @@ An agent harness that is a static web page. There is no server and no build step
 
 ## Features
 
-- Built mainly for **Ollama** (the default).
+- Built mainly for **Ollama**. **Ollama Cloud** is the default and needs nothing installed.
 - Choose a provider in **Settings**: Ollama, Anthropic, OpenAI, Google Gemini, OpenRouter, or any
   OpenAI-compatible server. The choice, and a key and model per provider, are saved in the browser.
 - Optionally connect a GitHub repository. The agent can list, read, edit and create files.
@@ -21,7 +21,19 @@ Open <http://localhost:8000>. To use it on a phone, host the folder on any stati
 Every push to `main` runs the tests and then deploys to GitHub Pages (`.github/workflows/pages.yml`).
 One-time setup: repository Settings → Pages → Source: **GitHub Actions**.
 
-## Ollama
+## Ollama Cloud (works from a phone)
+
+ollama.com refuses calls from web pages, so requests go through a relay you own
+([`proxy/worker.mjs`](proxy/worker.mjs)). It forwards four paths, only for this site, and stores nothing.
+
+1. Create an [Ollama API key](https://ollama.com/settings/keys).
+2. In the [Cloudflare dashboard](https://dash.cloudflare.com), create a Worker, replace its code with
+   `proxy/worker.mjs`, and deploy.
+3. In Settings choose **Ollama Cloud**, enter the key and the Worker's address, then load the models.
+
+If you host the page somewhere else, change `ALLOWED_ORIGIN` in the Worker.
+
+## Your own Ollama server
 
 1. Set `OLLAMA_ORIGINS=https://boucherlfg.github.io` (the page's origin).
 2. Set `OLLAMA_CONTEXT_LENGTH=64000` if you have the memory. The default can be too small for an agent.
@@ -36,9 +48,9 @@ password, to your local network. Don't expose it to the public internet.
 
 ## Web search and fetch
 
-Tick **Web search and fetch** in Settings. Requests go through your Ollama server, which needs
-`ollama signin` (a free ollama.com account), and work with any provider. They use Ollama's
-`/api/experimental/` endpoints, which may change. Searches and page addresses are sent to ollama.com.
+Tick **Web search and fetch** in Settings. With Ollama Cloud set up, requests use your API key
+through the relay, whichever provider you chose. Otherwise they go through your own Ollama server
+(after `ollama signin`), using `/api/experimental/` endpoints, which may change. Searches and page addresses are sent to ollama.com.
 A malicious page could trick the model into leaking file contents through them.
 
 ## Keys

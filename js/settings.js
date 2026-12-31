@@ -7,7 +7,7 @@ function defaults() {
   for (const [id, p] of Object.entries(PROVIDERS)) {
     providers[id] = { apiKey: "", model: p.defaultModel, baseUrl: p.defaultUrl ?? "" };
   }
-  return { provider: "ollama", providers, web: false, github: { repo: "", branch: "", token: "" } };
+  return { provider: "ollama-cloud", providers, web: false, github: { repo: "", branch: "", token: "" } };
 }
 
 export function loadSettings() {
@@ -30,9 +30,20 @@ export function saveSettings(settings) {
   localStorage.setItem(KEY, JSON.stringify(settings));
 }
 
-/** The Ollama server address without its /v1 suffix, or "" if none is set. */
-export function ollamaServer(settings) {
-  return settings.providers.ollama.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
+const serverRoot = (url) => url.replace(/\/+$/, "").replace(/\/v1$/, "");
+
+/**
+ * Where web search and fetch requests go: {base, apiKey}, or null if nowhere.
+ * Your own Ollama server if it is the selected provider or no cloud access is set up.
+ */
+export function webAccess(settings) {
+  const cloud = settings.providers["ollama-cloud"];
+  const local = serverRoot(settings.providers.ollama.baseUrl);
+  if (settings.provider !== "ollama" && cloud.apiKey && cloud.baseUrl) {
+    return { base: `${serverRoot(cloud.baseUrl)}/api`, apiKey: cloud.apiKey };
+  }
+  if (settings.provider === "ollama-cloud" || !local) return null;
+  return { base: `${local}/api/experimental`, apiKey: "" };
 }
 
 /** The settings of the selected provider, flattened for use. */
@@ -41,8 +52,8 @@ export function activeConfig(settings) {
   const own = settings.providers[id];
   const provider = PROVIDERS[id];
   let baseUrl = (provider.baseUrl ?? own.baseUrl).replace(/\/+$/, "");
-  // Accept the plain server address that Ollama prints.
-  if (id === "ollama" && baseUrl && !baseUrl.endsWith("/v1")) baseUrl += "/v1";
+  // Accept a plain server address for either kind of Ollama.
+  if (id.startsWith("ollama") && baseUrl) baseUrl = `${serverRoot(baseUrl)}/v1`;
   return {
     id,
     label: provider.label,
@@ -56,7 +67,7 @@ export function activeConfig(settings) {
 
 /** Returns why the configuration can't be used, or "" when it can. */
 export function configProblem(config) {
-  if (!config.baseUrl) return "Enter a base URL.";
+  if (!config.baseUrl) return config.id === "ollama-cloud" ? "Enter your relay URL." : "Enter a server URL.";
   if (PROVIDERS[config.id].needsKey && !config.apiKey) return `Enter your ${config.label} API key.`;
   if (!config.model) return "Choose a model.";
   return "";

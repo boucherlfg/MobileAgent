@@ -39,26 +39,29 @@ const schema = (properties) => ({
 const MAX_WEB_CHARS = 20_000;
 
 /**
- * Web access goes through the user's Ollama server, which forwards it to
- * Ollama's web service using its own sign-in. Browsers can't read most sites directly.
+ * Browsers can't read most sites directly, so this uses Ollama's web service,
+ * reached through the user's relay (with an API key) or their own Ollama server.
  */
-export function webTools(server) {
-  if (!server) return [];
+export function webTools(access) {
+  if (!access) return [];
+  const { base, apiKey } = access;
 
   async function call(name, input, signal) {
     let response;
     try {
-      response = await fetch(`${server}/api/experimental/${name}`, {
+      response = await fetch(`${base}/${name}`, {
         method: "POST", signal,
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(apiKey && { authorization: `Bearer ${apiKey}` }) },
         body: JSON.stringify(input),
       });
     } catch (error) {
       if (error.name === "AbortError") throw error;
-      throw new Error(`Could not reach Ollama at ${server}.`);
+      throw new Error(`Could not reach ${new URL(base).host} for web access.`);
     }
-    if (response.status === 401) throw new Error("Ollama is not signed in. Run `ollama signin` on the computer running Ollama.");
-    if (response.status === 404) throw new Error("This Ollama server has no web access. Update Ollama.");
+    if (response.status === 401) {
+      throw new Error(apiKey ? "Ollama rejected the API key." : "Ollama is not signed in. Run `ollama signin` on the computer running Ollama.");
+    }
+    if (response.status === 404) throw new Error("No web access at this address. Update Ollama or your relay.");
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       const detail = body.error?.message ?? body.error ?? response.statusText;

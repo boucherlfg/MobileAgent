@@ -3,8 +3,12 @@
 
 // A baseUrl of null means the user supplies the server address.
 export const PROVIDERS = {
+  "ollama-cloud": {
+    label: "Ollama Cloud (API key)", kind: "openai", needsKey: true,
+    baseUrl: null, defaultModel: "",
+  },
   ollama: {
-    label: "Ollama", kind: "openai", needsKey: false,
+    label: "Ollama on your own computer", kind: "openai", needsKey: false,
     baseUrl: null, defaultUrl: "http://localhost:11434/v1", defaultModel: "",
   },
   anthropic: {
@@ -48,8 +52,7 @@ async function request(url, init) {
   } catch (error) {
     if (error.name === "AbortError") throw error;
     const host = new URL(url).host;
-    throw new Error(`Could not reach ${host}. Check that it is running and allows requests from ${location.origin}. ` +
-      "For Ollama, add that address to OLLAMA_ORIGINS and restart it.");
+    throw new Error(`Could not reach ${host}. Check the address, and that it allows requests from ${location.origin}.`);
   }
   if (!response.ok) {
     const text = await response.text();

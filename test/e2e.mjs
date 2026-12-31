@@ -47,6 +47,30 @@ const aTool = (name, input) => sse([
   { type: "message_delta", delta: { stop_reason: "tool_use" } },
 ]);
 
+// The relay: only the app's origin and the listed paths get through
+const { default: relay } = await import("../proxy/worker.mjs");
+const origin = "https://boucherlfg.github.io";
+const realFetch = globalThis.fetch;
+const forwarded = [];
+globalThis.fetch = async (target, init) => {
+  forwarded.push({ target, init });
+  return new Response("data: x\n\n", { headers: { "content-type": "text/event-stream" } });
+};
+const call = (path, init = {}) => relay.fetch(new Request(`https://relay.test${path}`, {
+  ...init, headers: { origin, authorization: "Bearer k", cookie: "no", ...init.headers },
+}));
+assert.equal((await call("/v1/models", { headers: { origin: "https://evil.example" } })).status, 403);
+assert.equal((await call("/api/delete", { method: "POST" })).status, 404);
+assert.equal((await call("/v1/chat/completions", { method: "OPTIONS" })).headers.get("access-control-allow-origin"), origin);
+assert.equal(forwarded.length, 0);
+const relayed = await call("/v1/chat/completions", { method: "POST", body: "{}" });
+assert.equal(relayed.headers.get("access-control-allow-origin"), origin);
+assert.equal(relayed.headers.get("content-type"), "text/event-stream");
+assert.equal(forwarded[0].target, "https://ollama.com/v1/chat/completions");
+assert.equal(forwarded[0].init.headers.get("authorization"), "Bearer k");
+assert.equal(forwarded[0].init.headers.get("cookie"), null);
+globalThis.fetch = realFetch;
+
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 780 } });
 const errors = [];
@@ -71,7 +95,32 @@ const saveSettings = () => page.click("#settings-form button[type=submit]");
 
 await page.goto(url);
 await say("hi");
-assert.match(await page.textContent("#settings-error"), /model/i, "Ollama is the default");
+assert.match(await page.textContent("#settings-error"), /relay/i, "Ollama Cloud is the default");
+assert.equal(await page.inputValue("#provider"), "ollama-cloud");
+
+// Ollama Cloud: the page talks to the relay, which talks to ollama.com
+await page.fill("#base-url", "https://relay.example.workers.dev");
+await page.fill("#api-key", "ollama-key");
+await page.fill("#model", "cloud-model");
+await page.check("#web");
+await saveSettings();
+queue.push(
+  sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "w0", function: { name: "web_search", arguments: '{"query":"q"}' } }] }, finish_reason: "tool_calls" }] }]),
+  json({ results: [] }),
+  sse([{ choices: [{ delta: { content: "From the cloud." }, finish_reason: "stop" }] }]),
+);
+await say("hi");
+await page.getByText("From the cloud.").waitFor();
+await idle();
+assert.equal(sent[0].url, "https://relay.example.workers.dev/v1/chat/completions");
+assert.equal(sent[1].url, "https://relay.example.workers.dev/api/web_search");
+assert.equal(sent[1].headers.authorization, "Bearer ollama-key");
+sent.length = 0;
+await page.click("#open-settings");
+await page.uncheck("#web");
+await page.selectOption("#provider", "ollama");
+await saveSettings();
+await page.click("#open-settings");
 assert.equal(await page.inputValue("#base-url"), "http://localhost:11434/v1");
 assert.ok(await page.locator("#key-row").isHidden());
 await page.fill("#base-url", "http://192.168.1.5:11434");
@@ -183,8 +232,11 @@ assert.equal(followUp[3].content, "héllo world\n");
 await page.reload();
 await page.getByText("It greets.").waitFor();
 
-// Web tools go to the Ollama server, whichever provider is selected
+// Without a cloud key, web tools go to your own Ollama server
 await page.click("#open-settings");
+await page.selectOption("#provider", "ollama-cloud");
+await page.fill("#api-key", "");
+await page.selectOption("#provider", "openrouter");
 await page.check("#web");
 await saveSettings();
 before = sent.length;

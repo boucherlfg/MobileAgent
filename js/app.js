@@ -1,5 +1,5 @@
 import { PROVIDERS, listModels } from "./providers.js";
-import { loadSettings, saveSettings, activeConfig, configProblem, ollamaServer } from "./settings.js";
+import { loadSettings, saveSettings, activeConfig, configProblem, webAccess } from "./settings.js";
 import { runAgent, systemPrompt, repair } from "./agent.js";
 import { githubTools, webTools, repoProblem } from "./tools.js";
 
@@ -31,11 +31,11 @@ function saveChat() {
 function chatIdentity() {
   const config = activeConfig(settings);
   const { repo, branch, token } = settings.github;
-  return JSON.stringify([config.id, config.baseUrl, config.model, repo, branch, Boolean(token), settings.web && ollamaServer(settings)]);
+  return JSON.stringify([config.id, config.baseUrl, config.model, repo, branch, Boolean(token), settings.web && webAccess(settings)?.base]);
 }
 
 function newChat() {
-  chat = { identity: chatIdentity(), system: systemPrompt(settings.github, settings.web && Boolean(ollamaServer(settings))), history: [], log: [] };
+  chat = { identity: chatIdentity(), system: systemPrompt(settings.github, settings.web && Boolean(webAccess(settings))), history: [], log: [] };
   localStorage.removeItem(CHAT_KEY);
   renderLog();
 }
@@ -178,7 +178,7 @@ async function send() {
       chat, config, text, ui, save: saveChat,
       tools: [
         ...githubTools(settings.github, confirmChange),
-        ...(settings.web ? webTools(ollamaServer(settings)) : []),
+        ...(settings.web ? webTools(webAccess(settings)) : []),
       ],
       signal: running.signal,
     });
@@ -212,13 +212,19 @@ function showProvider() {
   const ownServer = PROVIDERS[id].baseUrl === null;
   $("base-url-row").hidden = !ownServer;
   $("base-url").value = own.baseUrl;
+  const cloud = id === "ollama-cloud";
+  $("base-url-label").textContent = cloud ? "Relay URL" : "Server URL";
+  $("base-url").placeholder = cloud ? "https://name.account.workers.dev" : "https://host/v1";
+  $("cloud-help").hidden = !cloud;
   $("api-key").value = own.apiKey;
   $("model").value = own.model;
   $("model-list").replaceChildren();
   $("models-status").textContent = "";
   $("key-row").hidden = id === "ollama";
   $("ollama-help").hidden = id !== "ollama";
-  $("key-hint").textContent = id === "ollama" ? "" : id === "custom"
+  $("key-hint").textContent = id === "ollama" ? "" : cloud
+    ? "Sent to ollama.com through your relay."
+    : id === "custom"
     ? "Leave the key empty if your server needs none. The server must allow requests from this page (CORS)."
     : `Stored separately for ${PROVIDERS[id].label}.`;
 }
