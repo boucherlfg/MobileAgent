@@ -232,7 +232,7 @@ assert.equal(await page.inputValue("#api-key"), "sk-ant-test", "keys are kept pe
 await page.click("#cancel-settings");
 
 // OpenAI-compatible tool loop, with arguments split across chunks
-before = sent.length + 2;
+before = sent.length + 3;
 queue.push(
   ...none(),
   sse([
