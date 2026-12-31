@@ -29,6 +29,13 @@ One-time setup: repository Settings → Pages → Source: **GitHub Actions**.
   and description and load it when it fits. Skills are stored in the browser; view or delete them in
   Settings.
 
+## Context and compaction
+
+A bar above the message box shows how much of the model's context window is left. At 75% used, the
+chat is summarized by the model and continues from the summary; **Compact** does it on demand. The
+window is detected for Ollama, Anthropic and OpenRouter. For others, enter it in Settings. With your
+own Ollama server, detection needs the model to be loaded, which it is after the first reply.
+
 ## Ollama Cloud (works from a phone)
 
 ollama.com refuses calls from web pages, so requests go through a relay you own

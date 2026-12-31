@@ -1,6 +1,7 @@
 import { PROVIDERS, listModels } from "./providers.js";
 import { loadSettings, saveSettings, activeConfig, configProblem, webAccess } from "./settings.js";
 import { runAgent, systemPrompt, repair } from "./agent.js";
+import { compact } from "./context.js";
 import { githubTools, webTools, repoProblem, loadInstructions } from "./tools.js";
 import { loadSkills, deleteSkill, skillTools } from "./skills.js";
 
@@ -31,7 +32,7 @@ function saveChat() {
 // differ between providers, and models can't reuse each other's reasoning.
 function chatIdentity() {
   const config = activeConfig(settings);
-  return JSON.stringify([config.id, config.baseUrl, config.model, Boolean(settings.githubToken), settings.web && webAccess(settings)?.base]);
+  return JSON.stringify([config.id, config.baseUrl, config.model, config.context, Boolean(settings.githubToken), settings.web && webAccess(settings)?.base]);
 }
 
 /** repo and branch are chosen per chat and fixed once its first message is sent. */
@@ -100,6 +101,7 @@ const ui = {
     record({ type: "note", text });
     note(text);
   },
+  usage: renderUsage,
   tool(call) {
     const { path, query, url, name } = call.input ?? {};
     const entry = { type: "tool", name: call.name, input: { path, query, url, name } };
@@ -130,6 +132,23 @@ function renderLog() {
   $("repo").value = chat.repo;
   $("branch").value = chat.branch;
   renderStatus();
+  renderUsage();
+}
+
+const short = (tokens) => (tokens < 1000 ? String(tokens) : `${Math.round(tokens / 1000)}k`);
+
+function renderUsage() {
+  const { used = 0, limit = 0 } = chat;
+  $("context").hidden = !used;
+  if (!used) return;
+  $("context-bar").hidden = !limit;
+  if (limit) {
+    const left = Math.max(0, Math.round(100 - (used / limit) * 100));
+    $("context-bar").value = Math.min(1, used / limit);
+    $("context-text").textContent = `${left}% context left (${short(used)} of ${short(limit)})`;
+  } else {
+    $("context-text").textContent = `${short(used)} tokens used. Set the context window in Settings.`;
+  }
 }
 
 function renderStatus() {
@@ -167,6 +186,7 @@ function setBusy(busy) {
   $("send").hidden = busy;
   $("stop").hidden = !busy;
   $("new-chat").disabled = busy;
+  $("compact").disabled = busy;
   $("open-settings").disabled = busy;
 }
 
@@ -237,6 +257,32 @@ async function startChat(signal) {
   });
 }
 
+async function compactNow() {
+  if (running || chat.history.length < 2) return;
+  running = new AbortController();
+  setBusy(true);
+  try {
+    const config = activeConfig(settings);
+    repair(chat, config.kind);
+    await compact({
+      chat, config, signal: running.signal,
+      tools: [
+        ...githubTools(chatGithub(), confirmChange),
+        ...skillTools(confirmChange),
+        ...(settings.web ? webTools(webAccess(settings)) : []),
+      ],
+    });
+    ui.note("Compacted the conversation.");
+  } catch (error) {
+    note(error.name === "AbortError" ? "Stopped." : error.message, "error");
+  } finally {
+    running = null;
+    setBusy(false);
+    saveChat();
+    renderUsage();
+  }
+}
+
 // ---- Settings ----
 
 let draft; // edited copy, so Cancel discards everything
@@ -253,6 +299,7 @@ function showProvider() {
   $("cloud-help").hidden = !cloud;
   $("api-key").value = own.apiKey;
   $("model").value = own.model;
+  $("context-window").value = own.context;
   $("model-list").replaceChildren();
   $("models-status").textContent = "";
   $("key-row").hidden = id === "ollama";
@@ -269,6 +316,7 @@ function readProvider() {
   own.baseUrl = $("base-url").value.trim();
   own.apiKey = $("api-key").value.trim();
   own.model = $("model").value.trim();
+  own.context = $("context-window").value.trim();
 }
 
 // Deleting takes effect at once, unlike the other settings.
@@ -363,6 +411,7 @@ for (const node of document.querySelectorAll(".origin")) node.textContent = loca
 
 $("open-settings").addEventListener("click", () => openSettings());
 $("new-chat").addEventListener("click", () => newChat());
+$("compact").addEventListener("click", compactNow);
 $("chat-repo").addEventListener("submit", (event) => {
   event.preventDefault();
   $("input").focus();

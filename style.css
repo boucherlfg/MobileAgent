@@ -7,7 +7,7 @@ body { margin:0; height:100dvh; display:flex; flex-direction:column; background:
 #chat-repo { display:flex; gap:8px; padding-top:8px; }
 #repo { flex:2; min-width:0; }
 #branch { flex:1; min-width:0; }
-header, #chat-repo, main, #composer { padding-left:max(12px, env(safe-area-inset-left)); padding-right:max(12px, env(safe-area-inset-right)); }
+header, #chat-repo, main, #context, #composer { padding-left:max(12px, env(safe-area-inset-left)); padding-right:max(12px, env(safe-area-inset-right)); }
 header { display:flex; gap:8px; align-items:center; padding-top:max(8px, env(safe-area-inset-top)); padding-bottom:8px; border-bottom:1px solid var(--line); background:var(--panel); }
 .title { flex:1; min-width:0; display:flex; flex-direction:column; }
 #status-line { color:var(--muted); font-size:12px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
@@ -32,6 +32,10 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:40dvh; overflow:a
 #cloud-help li { margin-bottom:8px; }
 dialog a { color:var(--accent); }
 code { overflow-wrap:anywhere; }
+#context { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:4px 12px; font-size:13px; color:var(--muted); border-top:1px solid var(--line); }
+#context-bar { width:72px; accent-color:var(--accent); }
+#context-text { flex:1; min-width:0; }
+#compact { font-size:13px; }
 #composer { display:flex; gap:8px; align-items:flex-end; padding-top:8px; padding-bottom:max(8px, env(safe-area-inset-bottom)); border-top:1px solid var(--line); background:var(--panel); }
 #input { flex:1; min-width:0; resize:none; }
 
@@ -52,7 +56,7 @@ menu button { flex:1; }
 .error { color:var(--bad); }
 
 @media (min-width: 640px) {
-  header, #chat-repo, main, #composer { padding-left:max(12px, calc((100% - 760px) / 2)); padding-right:max(12px, calc((100% - 760px) / 2)); }
+  header, #chat-repo, main, #context, #composer { padding-left:max(12px, calc((100% - 760px) / 2)); padding-right:max(12px, calc((100% - 760px) / 2)); }
   .msg.user { max-width:75%; }
   dialog { width:520px; height:fit-content; max-height:calc(100dvh - 48px); margin:auto; border:1px solid var(--line); border-radius:14px; padding:20px 20px 0; }
   #load-models { width:auto; }

@@ -5,7 +5,7 @@ const KEY = "mobileagent.settings";
 function defaults() {
   const providers = {};
   for (const [id, p] of Object.entries(PROVIDERS)) {
-    providers[id] = { apiKey: "", model: p.defaultModel, baseUrl: p.defaultUrl ?? "" };
+    providers[id] = { apiKey: "", model: p.defaultModel, baseUrl: p.defaultUrl ?? "", context: "" };
   }
   return { provider: "ollama-cloud", providers, web: false, githubToken: "" };
 }
@@ -64,6 +64,7 @@ export function activeConfig(settings) {
     kind: provider.kind,
     apiKey: own.apiKey,
     model: own.model,
+    context: Number(own.context) || 0, // set by the user; 0 means detect it
     // Hosted providers have fixed URLs, so their saved keys can't be sent elsewhere.
     baseUrl,
   };

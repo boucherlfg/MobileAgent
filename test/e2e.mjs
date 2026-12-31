@@ -77,11 +77,21 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 
 const queue = [];
+let contextSize = 0; // unknown unless a test sets it
 const sent = [];
 await page.route(/^(https:|http:\/\/localhost:11434)/, async (route) => {
   const req = route.request();
   if (req.method() === "OPTIONS") {
     return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" } });
+  }
+  // Context window lookups are answered apart from the scripted replies.
+  if (/\/api\/(show|ps)$|\/v1\/models\/claude/.test(req.url()) ||
+      (req.url().endsWith("openrouter.ai/api/v1/models") && !queue[0]?.modelList)) {
+    return route.fulfill(json({
+      models: [{ name: "local-model:8b", context_length: contextSize }],
+      model_info: { "x.context_length": contextSize },
+      max_input_tokens: contextSize, data: [{ id: "vendor/model-a", context_length: contextSize }],
+    }));
   }
   sent.push({ url: req.url(), method: req.method(), headers: req.headers(), body: req.postDataJSON() });
   const next = queue.shift();
@@ -206,7 +216,7 @@ assert.equal(await page.inputValue("#input"), "again");
 await page.click("#open-settings");
 await page.selectOption("#provider", "openrouter");
 await page.fill("#api-key", "sk-or-test");
-queue.push(json({ data: [{ id: "vendor/model-b" }, { id: "vendor/model-a" }] }));
+queue.push({ ...json({ data: [{ id: "vendor/model-b" }, { id: "vendor/model-a" }] }), modelList: true });
 await page.click("#load-models");
 await page.getByText("2 models").waitFor();
 await page.fill("#model", "vendor/model-a");
@@ -322,6 +332,34 @@ assert.equal(sent[before + 3].url, "http://localhost:11434/api/experimental/web_
 assert.match(sent[before + 2].body.messages.at(-1).content, /Headline\nhttps:\/\/example.com\/a/);
 assert.match(sent[before + 4].body.messages.at(-1).content, /ollama signin/);
 assert.ok((await page.locator("#log summary").allTextContents()).includes("web_search news"));
+
+// Context meter and automatic compaction
+const oUsage = (text, tokens) => sse([
+  { choices: [{ delta: { content: text }, finish_reason: "stop" }] },
+  { choices: [], usage: { prompt_tokens: tokens - 10, completion_tokens: 10 } },
+]);
+contextSize = 1000;
+await page.click("#new-chat");
+await page.fill("#repo", "");
+queue.push(oUsage("First answer.", 800));
+await say("first question");
+await page.getByText("First answer.").waitFor();
+await idle();
+assert.match(await page.textContent("#context-text"), /20% context left \(800 of 1k\)/);
+before = sent.length;
+queue.push(oUsage("SUMMARY TEXT", 900), oUsage("Second answer.", 100));
+await say("second question");
+await page.getByText("Second answer.").waitFor();
+await idle();
+assert.match(sent[before].body.messages.at(-1).content, /about to be compacted/);
+const compacted = sent[before + 1].body.messages;
+assert.deepEqual(compacted.map((m) => m.role), ["system", "user", "user"]);
+assert.match(compacted[1].content, /SUMMARY TEXT/);
+assert.equal(compacted[2].content, "second question");
+assert.match(await page.textContent("#context-text"), /90% context left/);
+queue.push(oUsage("MANUAL SUMMARY", 100));
+await page.click("#compact");
+await page.getByText("Compacted the conversation.", { exact: true }).waitFor();
 
 // Phone layout: nothing scrolls sideways and controls are big enough to tap
 await page.setViewportSize({ width: 320, height: 640 });

@@ -1,4 +1,5 @@
 import { ADAPTERS } from "./providers.js";
+import { compact, estimateTokens, shouldCompact, updateLimit } from "./context.js";
 
 const MAX_STEPS = 25;
 
@@ -30,7 +31,22 @@ export async function runAgent({ chat, config, tools, text, signal, ui, save }) 
   const adapter = ADAPTERS[config.kind];
   const history = chat.history;
   repair(chat, config.kind);
-  const start = history.length;
+
+  const compactNow = async (request) => {
+    ui.note("Compacting the conversation to free context…");
+    await compact({ chat, config, tools, signal, request });
+    save();
+    ui.usage();
+  };
+  if (shouldCompact(chat)) {
+    try {
+      await compactNow();
+    } catch (error) {
+      error.restoreInput = true;
+      throw error;
+    }
+  }
+  let start = history.length;
   history.push(adapter.userMessage(text));
   save();
 
@@ -49,6 +65,9 @@ export async function runAgent({ chat, config, tools, text, signal, ui, save }) 
       }
       history.push(turn.message);
       answered = true;
+      await updateLimit(chat, config, signal);
+      chat.used = turn.used || estimateTokens([chat.system, history]);
+      ui.usage();
 
       if (turn.stop === "paused") continue;
       if (!turn.calls.length) {
@@ -60,10 +79,20 @@ export async function runAgent({ chat, config, tools, text, signal, ui, save }) 
       const results = [];
       for (const call of turn.calls) {
         results.push({ id: call.id, ...(await runTool(call, turn.stop, tools, signal, ui)) });
+        // One large file must not fill a small window.
+        const result = results.at(-1);
+        const room = chat.limit || Infinity; // characters: about a quarter of the window
+        if (result.output.length > room) result.output = `${result.output.slice(0, room)}\n[truncated to fit the context window]`;
+        chat.used += estimateTokens(result.output);
       }
       history.push(...adapter.toolResults(results));
       save();
       signal.throwIfAborted();
+      ui.usage();
+      if (shouldCompact(chat)) {
+        await compactNow(text);
+        start = history.length;
+      }
     }
     ui.note(`Stopped after ${MAX_STEPS} steps. Send "continue" to keep going.`);
   } catch (error) {

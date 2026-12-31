@@ -6,6 +6,7 @@ const ALLOWED_ORIGIN = "https://boucherlfg.github.io";
 
 const ROUTES = {
   "/v1/models": "GET",
+  "/api/show": "POST", // context window of a model
   "/v1/chat/completions": "POST",
   "/api/web_search": "POST",
   "/api/web_fetch": "POST",

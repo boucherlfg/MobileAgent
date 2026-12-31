@@ -73,6 +73,33 @@ export async function listModels(config) {
   return (body.data ?? []).map((m) => m.id.replace(/^models\//, "")).sort();
 }
 
+/** The model's context window in tokens, or 0 if the provider doesn't say. */
+export async function contextWindow(config, signal) {
+  const get = async (url, init = {}) => (await request(url, { headers: headers(config), signal, ...init })).json();
+  const root = config.baseUrl.replace(/\/v1$/, "");
+
+  if (config.id === "anthropic") {
+    return (await get(`${config.baseUrl}/models/${encodeURIComponent(config.model)}`)).max_input_tokens ?? 0;
+  }
+  if (config.id === "openrouter") {
+    const { data = [] } = await get(`${config.baseUrl}/models`);
+    return data.find((m) => m.id === config.model)?.context_length ?? 0;
+  }
+  if (config.id === "ollama") {
+    // A local model runs with the window it was loaded with, often far below its maximum.
+    const { models = [] } = await get(`${root}/api/ps`);
+    const loaded = models.find((m) => m.name === config.model || m.model === config.model);
+    if (loaded?.context_length) return loaded.context_length;
+    if (!config.model.endsWith("cloud")) return 0;
+  }
+  if (config.id.startsWith("ollama")) {
+    const show = await get(`${root}/api/show`, { method: "POST", body: JSON.stringify({ model: config.model }) });
+    const entry = Object.entries(show.model_info ?? {}).find(([key]) => key.endsWith(".context_length"));
+    return entry?.[1] ?? 0;
+  }
+  return 0;
+}
+
 /** Yields the parsed JSON of each server-sent event. */
 export async function* sseEvents(stream) {
   const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
@@ -106,7 +133,8 @@ function parseArguments(json) {
  * Both adapters expose the same shape. History stays in the provider's own
  * message format, so nothing it needs back (thinking blocks, signatures) is lost.
  *
- * turn() resolves to { message, calls: [{id, name, input}], stop }
+ * turn() resolves to { message, calls: [{id, name, input}], stop, used }
+ * where used is the context size in tokens after the turn (0 if not reported),
  * where input is null if the model sent arguments that are not a JSON object,
  * and stop is "tools" | "done" | "truncated" | "refused" | "paused".
  */
@@ -120,6 +148,8 @@ const anthropic = {
       ...(r.isError && { is_error: true }),
     })),
   }],
+
+  textOf: (message) => message.content.filter((b) => b.type === "text").map((b) => b.text).join(""),
 
   pendingCalls(history) {
     const last = history.at(-1);
@@ -160,8 +190,16 @@ const anthropic = {
     const partialJson = [];
     const badInput = new Set();
     let stopReason = null;
+    let input = 0;
+    let output = 0;
     for await (const event of sseEvents(response.body)) {
       if (event.type === "error") throw new Error(event.error?.message ?? "The stream failed.");
+      const usage = event.message?.usage ?? event.usage;
+      if (usage) {
+        const sent = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+        input = sent || input;
+        output = usage.output_tokens ?? output;
+      }
       if (event.type === "content_block_start") {
         content[event.index] = { ...event.content_block };
       } else if (event.type === "content_block_delta") {
@@ -199,7 +237,7 @@ const anthropic = {
       tool_use: "tools", end_turn: "done", stop_sequence: "done",
       pause_turn: "paused", refusal: "refused",
     }[stopReason] ?? "truncated";
-    return { message: { role: "assistant", content: blocks }, calls, stop };
+    return { message: { role: "assistant", content: blocks }, calls, stop, used: input ? input + output : 0 };
   },
 };
 
@@ -211,6 +249,8 @@ const openai = {
     content: r.isError ? `Error: ${r.output}` : r.output,
   })),
 
+  textOf: (message) => message.content ?? "",
+
   pendingCalls(history) {
     const last = history.at(-1);
     return last?.role === "assistant" ? last.tool_calls ?? [] : [];
@@ -220,6 +260,7 @@ const openai = {
     const body = {
       model: config.model,
       stream: true,
+      stream_options: { include_usage: true },
       messages: [{ role: "system", content: system }, ...history],
     };
     if (tools.length) {
@@ -234,10 +275,13 @@ const openai = {
 
     let text = "";
     let finish = null;
+    let used = 0;
     const toolCalls = [];
     const reasoning = [];
     for await (const chunk of sseEvents(response.body)) {
       if (chunk.error) throw new Error(chunk.error.message ?? "The stream failed.");
+      // Usage arrives in a last chunk that has no choices.
+      if (chunk.usage) used = (chunk.usage.prompt_tokens ?? 0) + (chunk.usage.completion_tokens ?? 0);
       const choice = chunk.choices?.[0];
       if (!choice) continue;
       const delta = choice.delta ?? {};
@@ -270,7 +314,7 @@ const openai = {
     let stop = calls.length ? "tools" : "done";
     if (finish === "length") stop = "truncated";
     if (finish === "content_filter") stop = "refused";
-    return { message, calls, stop };
+    return { message, calls, stop, used };
   },
 };
 

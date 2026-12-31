@@ -27,6 +27,12 @@
 
   <p id="working" role="status" hidden>Working…</p>
 
+  <div id="context" hidden>
+    <progress id="context-bar" max="1" value="0" aria-label="Context used"></progress>
+    <span id="context-text"></span>
+    <button id="compact" type="button">Compact</button>
+  </div>
+
   <form id="composer">
     <textarea id="input" rows="2" placeholder="Ask the agent…" aria-label="Message"></textarea>
     <button id="send" type="submit">Send</button>
@@ -61,6 +67,9 @@
       <datalist id="model-list"></datalist>
       <button id="load-models" type="button">Load models</button>
       <p class="hint" id="models-status" role="status"></p>
+
+      <label>Context window (tokens) <input id="context-window" type="number" inputmode="numeric" min="1000" placeholder="detect automatically"></label>
+      <p class="hint">The chat is compacted into a summary when it reaches three quarters of this.</p>
 
       <h3>Web</h3>
       <label class="check"><input id="web" type="checkbox"> Web search and fetch</label>
