@@ -318,11 +318,11 @@ await page.getByText("Shipped.").waitFor();
 await idle();
 assert.match(sent[before + 2].url, /repos\/me\/project\/contents\/\.agent\/skills$/);
 assert.match(sent[before + 3].url, /contents\/\.agent\/skills\/haiku\.md/);
-assert.equal(sent[before + 5].url, "https://api.github.com/repos/me/project/contents/.agent/skills/deploy.md");
-const repoPrompt = sent[before + 6].body.messages[0].content;
+assert.equal(sent[before + 4].url, "https://api.github.com/repos/me/project/contents/.agent/skills/deploy.md");
+const repoPrompt = sent[before + 5].body.messages[0].content;
 assert.match(repoPrompt, /- haiku: Write a haiku about it\./);
 assert.match(repoPrompt, /- deploy: Ship it safely/);
-assert.equal(sent[before + 6].body.messages.at(-1).content, "# Deploy\n\nRun the checks first.");
+assert.equal(sent[before + 5].body.messages.at(-1).content, "# Deploy\n\nRun the checks first.");
 await page.getByText("Loaded 2 skills from .agent/skills").waitFor();
 
 await page.click("#new-chat");
