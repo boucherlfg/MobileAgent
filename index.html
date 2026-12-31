@@ -37,11 +37,10 @@
       <p class="hint" id="key-hint"></p>
       <details id="cloud-help">
         <summary>How to set this up (no computer needed)</summary>
+        <p>The relay URL is already filled in. ollama.com refuses calls from web pages, so requests go through this relay. It stores nothing.</p>
         <ol>
           <li>Create an API key at <a href="https://ollama.com/settings/keys" target="_blank" rel="noopener noreferrer">ollama.com/settings/keys</a> and paste it below.</li>
-          <li>ollama.com refuses calls from web pages, so you need a small relay of your own. Copy <a href="https://raw.githubusercontent.com/boucherlfg/MobileAgent/main/proxy/worker.mjs" target="_blank" rel="noopener noreferrer">this code</a>.</li>
-          <li>At <a href="https://dash.cloudflare.com" target="_blank" rel="noopener noreferrer">dash.cloudflare.com</a>, create a Worker, replace its code with what you copied, and deploy.</li>
-          <li>Paste the Worker's <code>https://…workers.dev</code> address as the relay URL, then tap <b>Load models</b>.</li>
+          <li>Tap <b>Load models</b>, pick one, and save.</li>
         </ol>
       </details>
       <details id="ollama-help">

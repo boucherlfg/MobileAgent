@@ -19,7 +19,11 @@ export function loadSettings() {
     saved = null;
   }
   if (!saved) return base;
-  for (const id of Object.keys(base.providers)) Object.assign(base.providers[id], saved.providers?.[id]);
+  for (const id of Object.keys(base.providers)) {
+    const { baseUrl } = base.providers[id];
+    Object.assign(base.providers[id], saved.providers?.[id]);
+    base.providers[id].baseUrl ||= baseUrl;
+  }
   Object.assign(base.github, saved.github);
   base.web = saved.web === true;
   if (PROVIDERS[saved.provider]) base.provider = saved.provider;
@@ -68,7 +72,7 @@ export function activeConfig(settings) {
 /** Returns why the configuration can't be used, or "" when it can. */
 export function configProblem(config) {
   if (!config.baseUrl) return config.id === "ollama-cloud" ? "Enter your relay URL." : "Enter a server URL.";
-  if (PROVIDERS[config.id].needsKey && !config.apiKey) return `Enter your ${config.label} API key.`;
+  if (PROVIDERS[config.id].needsKey && !config.apiKey) return `Enter your ${config.id === "ollama-cloud" ? "Ollama" : config.label} API key.`;
   if (!config.model) return "Choose a model.";
   return "";
 }

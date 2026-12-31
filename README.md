@@ -26,12 +26,12 @@ One-time setup: repository Settings → Pages → Source: **GitHub Actions**.
 ollama.com refuses calls from web pages, so requests go through a relay you own
 ([`proxy/worker.mjs`](proxy/worker.mjs)). It forwards four paths, only for this site, and stores nothing.
 
-1. Create an [Ollama API key](https://ollama.com/settings/keys).
-2. In the [Cloudflare dashboard](https://dash.cloudflare.com), create a Worker, replace its code with
-   `proxy/worker.mjs`, and deploy.
-3. In Settings choose **Ollama Cloud**, enter the key and the Worker's address, then load the models.
+The relay is deployed at `https://mobileagent-relay.boucherlfg.workers.dev`, which is filled in
+by default. In Settings, paste an [Ollama API key](https://ollama.com/settings/keys) and load the models.
 
-If you host the page somewhere else, change `ALLOWED_ORIGIN` in the Worker.
+To run your own: create a Worker in the [Cloudflare dashboard](https://dash.cloudflare.com), replace
+its code with `proxy/worker.mjs`, change `ALLOWED_ORIGIN` if you host the page elsewhere, and deploy.
+Changes to `proxy/worker.mjs` are not deployed automatically.
 
 ## Your own Ollama server
 

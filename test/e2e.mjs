@@ -95,7 +95,8 @@ const saveSettings = () => page.click("#settings-form button[type=submit]");
 
 await page.goto(url);
 await say("hi");
-assert.match(await page.textContent("#settings-error"), /relay/i, "Ollama Cloud is the default");
+assert.match(await page.textContent("#settings-error"), /Ollama API key/, "Ollama Cloud is the default");
+assert.equal(await page.inputValue("#base-url"), "https://mobileagent-relay.boucherlfg.workers.dev");
 assert.equal(await page.inputValue("#provider"), "ollama-cloud");
 
 // Ollama Cloud: the page talks to the relay, which talks to ollama.com

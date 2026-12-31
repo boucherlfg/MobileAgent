@@ -5,7 +5,7 @@
 export const PROVIDERS = {
   "ollama-cloud": {
     label: "Ollama Cloud (API key)", kind: "openai", needsKey: true,
-    baseUrl: null, defaultModel: "",
+    baseUrl: null, defaultUrl: "https://mobileagent-relay.boucherlfg.workers.dev", defaultModel: "",
   },
   ollama: {
     label: "Ollama on your own computer", kind: "openai", needsKey: false,
