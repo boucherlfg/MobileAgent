@@ -36,7 +36,7 @@ export function skillTools(confirm, repoSkills = []) {
   return [
     {
       name: "use_skill",
-      description: "Load the instructions of a saved skill.",
+      description: "Load the instructions of a saved skill, or of one in the repository's .agent/skills.",
       schema: schema({ name: string("Skill name.") }),
       async run({ name }, signal) {
         const skill = loadSkills().find((s) => s.name === name);
