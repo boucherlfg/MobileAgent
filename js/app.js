@@ -26,19 +26,21 @@ function saveChat() {
   }
 }
 
-// A conversation belongs to one provider, model and repository: history formats
+// A conversation belongs to one provider and model: history formats
 // differ between providers, and models can't reuse each other's reasoning.
 function chatIdentity() {
   const config = activeConfig(settings);
-  const { repo, branch, token } = settings.github;
-  return JSON.stringify([config.id, config.baseUrl, config.model, repo, branch, Boolean(token), settings.web && webAccess(settings)?.base]);
+  return JSON.stringify([config.id, config.baseUrl, config.model, Boolean(settings.githubToken), settings.web && webAccess(settings)?.base]);
 }
 
-function newChat() {
-  chat = { identity: chatIdentity(), system: systemPrompt(settings.github, settings.web && Boolean(webAccess(settings))), history: [], log: [] };
-  localStorage.removeItem(CHAT_KEY);
+/** repo and branch are chosen per chat and fixed once its first message is sent. */
+function newChat({ repo = "", branch = "" } = {}) {
+  chat = { identity: chatIdentity(), repo, branch, system: "", history: [], log: [] };
+  saveChat();
   renderLog();
 }
+
+const chatGithub = () => ({ repo: chat.repo, branch: chat.branch, token: settings.githubToken });
 
 // ---- Transcript ----
 
@@ -123,8 +125,16 @@ function renderLog() {
     if (entry.type === "tool") append(toolView(entry));
     else append(element("div", `msg ${entry.type}`, entry.text));
   }
+  $("chat-repo").hidden = chat.log.length > 0;
+  $("repo").value = chat.repo;
+  $("branch").value = chat.branch;
+  renderStatus();
+}
+
+function renderStatus() {
   const config = activeConfig(settings);
-  $("status-line").textContent = [config.label, config.model || "no model", settings.github.repo, settings.web && "web"].filter(Boolean).join(" · ");
+  const repo = chat.repo && (chat.branch ? `${chat.repo}@${chat.branch}` : chat.repo);
+  $("status-line").textContent = [config.label, config.model || "no model", repo, settings.web && "web"].filter(Boolean).join(" · ");
 }
 
 // ---- Sending ----
@@ -165,8 +175,14 @@ async function send() {
   const config = activeConfig(settings);
   const problem = configProblem(config);
   if (problem) return openSettings(problem);
+  if (repoProblem(chat.repo)) return note(repoProblem(chat.repo), "error");
+  if (chat.repo && !settings.githubToken) return openSettings("Add a GitHub token to use a repository, or clear the repository field.");
 
-  if (!chat.log.length) $("log").replaceChildren();
+  if (!chat.log.length) {
+    chat.system = systemPrompt(chatGithub(), settings.web && Boolean(webAccess(settings)));
+    $("log").replaceChildren();
+    $("chat-repo").hidden = true;
+  }
   running = new AbortController();
   setBusy(true);
   $("input").value = "";
@@ -177,7 +193,7 @@ async function send() {
     await runAgent({
       chat, config, text, ui, save: saveChat,
       tools: [
-        ...githubTools(settings.github, confirmChange),
+        ...githubTools(chatGithub(), confirmChange),
         ...(settings.web ? webTools(webAccess(settings)) : []),
       ],
       signal: running.signal,
@@ -241,9 +257,7 @@ function openSettings(message = "") {
   $("provider").value = draft.provider;
   showProvider();
   $("web").checked = draft.web;
-  $("repo").value = draft.github.repo;
-  $("branch").value = draft.github.branch;
-  $("github-token").value = draft.github.token;
+  $("github-token").value = draft.githubToken;
   $("settings-error").textContent = message;
   $("settings").showModal();
 }
@@ -278,24 +292,18 @@ $("settings-form").addEventListener("submit", (event) => {
   event.preventDefault();
   readProvider();
   draft.web = $("web").checked;
-  draft.github = {
-    repo: $("repo").value.trim(),
-    branch: $("branch").value.trim(),
-    token: $("github-token").value.trim(),
-  };
+  draft.githubToken = $("github-token").value.trim();
   const config = activeConfig(draft);
   const badUrl = PROVIDERS[config.id].baseUrl === null && config.baseUrl &&
     !/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$))/.test(config.baseUrl);
-  const problem = repoProblem(draft.github.repo) ||
-    (badUrl ? "The server URL must use https:// (http:// works only for localhost)." : "");
-  if (problem) return void ($("settings-error").textContent = problem);
+  if (badUrl) return void ($("settings-error").textContent = "The server URL must use https:// (http:// works only for localhost).");
 
   settings = draft;
   saveSettings(settings);
   $("settings").close();
   if (chat.identity !== chatIdentity()) {
     const hadMessages = chat.history.length > 0;
-    newChat();
+    newChat(chat);
     if (hadMessages) note("Started a new chat for the new settings.");
   } else {
     renderLog();
@@ -307,7 +315,7 @@ $("cancel-settings").addEventListener("click", () => $("settings").close());
 $("forget-keys").addEventListener("click", () => {
   if (!confirm("Remove every saved API key and the GitHub token from this browser?")) return;
   for (const own of Object.values(settings.providers)) own.apiKey = "";
-  settings.github.token = "";
+  settings.githubToken = "";
   saveSettings(settings);
   $("settings").close();
   newChat();
@@ -316,7 +324,17 @@ $("forget-keys").addEventListener("click", () => {
 for (const node of document.querySelectorAll(".origin")) node.textContent = location.origin;
 
 $("open-settings").addEventListener("click", () => openSettings());
-$("new-chat").addEventListener("click", newChat);
+$("new-chat").addEventListener("click", () => newChat());
+$("chat-repo").addEventListener("submit", (event) => {
+  event.preventDefault();
+  $("input").focus();
+});
+$("chat-repo").addEventListener("input", () => {
+  chat.repo = $("repo").value.trim();
+  chat.branch = $("branch").value.trim();
+  saveChat();
+  renderStatus();
+});
 $("stop").addEventListener("click", () => running?.abort());
 $("composer").addEventListener("submit", (event) => {
   event.preventDefault();

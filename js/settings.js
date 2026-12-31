@@ -7,7 +7,7 @@ function defaults() {
   for (const [id, p] of Object.entries(PROVIDERS)) {
     providers[id] = { apiKey: "", model: p.defaultModel, baseUrl: p.defaultUrl ?? "" };
   }
-  return { provider: "ollama-cloud", providers, web: false, github: { repo: "", branch: "", token: "" } };
+  return { provider: "ollama-cloud", providers, web: false, githubToken: "" };
 }
 
 export function loadSettings() {
@@ -24,7 +24,7 @@ export function loadSettings() {
     Object.assign(base.providers[id], saved.providers?.[id]);
     base.providers[id].baseUrl ||= baseUrl;
   }
-  Object.assign(base.github, saved.github);
+  base.githubToken = saved.githubToken ?? saved.github?.token ?? "";
   base.web = saved.web === true;
   if (PROVIDERS[saved.provider]) base.provider = saved.provider;
   return base;

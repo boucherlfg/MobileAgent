@@ -145,9 +145,9 @@ await page.click("#open-settings");
 await page.selectOption("#provider", "anthropic");
 
 await page.fill("#api-key", "sk-ant-test");
-await page.fill("#repo", "me/project");
 await page.fill("#github-token", "ghp_test");
 await saveSettings();
+await page.fill("#repo", "me/project");
 
 // Tool loop with an approved commit
 const content = Buffer.from("héllo world\n").toString("base64");
@@ -170,6 +170,10 @@ assert.equal(Buffer.from(sent[2].body.content, "base64").toString(), "héllo the
 assert.equal(sent[3].body.messages[1].content[0].signature, "SIG");
 assert.match(sent[3].body.messages[2].content[0].content, /Committed a.txt/);
 assert.equal(await page.locator("#log img").count(), 0, "model output must stay text");
+
+// The repository belongs to the chat: fixed once started, asked again in a new one
+assert.ok(await page.locator("#chat-repo").isHidden());
+assert.match(await page.textContent("#status-line"), /me\/project/);
 
 // A rejected commit writes nothing; a path cannot escape the contents endpoint
 let before = sent.length;
@@ -233,6 +237,24 @@ assert.equal(followUp[3].content, "héllo world\n");
 await page.reload();
 await page.getByText("It greets.").waitFor();
 
+await page.click("#new-chat");
+assert.equal(await page.inputValue("#repo"), "");
+await page.fill("#repo", "me/other");
+await page.fill("#branch", "dev");
+await page.reload();
+assert.equal(await page.inputValue("#repo"), "me/other");
+before = sent.length;
+queue.push(
+  sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "o1", function: { name: "read_file", arguments: '{"path":"a.txt"}' } }] }, finish_reason: "tool_calls" }] }]),
+  json({ type: "file", encoding: "base64", sha: "abc", content }),
+  sse([{ choices: [{ delta: { content: "Other repo read." }, finish_reason: "stop" }] }]),
+);
+await say("read a.txt");
+await page.getByText("Other repo read.").waitFor();
+await idle();
+assert.equal(sent[before + 1].url, "https://api.github.com/repos/me/other/contents/a.txt?ref=dev");
+assert.equal(sent[before + 1].headers.authorization, "Bearer ghp_test");
+
 // Without a cloud key, web tools go to your own Ollama server
 await page.click("#open-settings");
 await page.selectOption("#provider", "ollama-cloud");
@@ -263,6 +285,7 @@ await page.setViewportSize({ width: 320, height: 640 });
 const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const small = () => page.$$eval("button, input, select, textarea", (nodes) =>
   nodes.filter((n) => n.checkVisibility() && (n.closest("label.check") ?? n).getBoundingClientRect().height < 44).map((n) => n.id));
+await page.click("#new-chat");
 assert.ok(await fits());
 assert.deepEqual(await small(), []);
 await page.click("#open-settings");
@@ -275,6 +298,7 @@ await page.setViewportSize({ width: 390, height: 780 });
 assert.deepEqual(errors, []);
 assert.equal(queue.length, 0);
 if (process.env.SHOTS) {
+  await page.fill("#repo", "boucherlfg/MobileAgent");
   await page.screenshot({ path: join(process.env.SHOTS, "chat.png") });
   await page.click("#open-settings");
   await page.screenshot({ path: join(process.env.SHOTS, "settings.png") });

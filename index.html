@@ -18,6 +18,11 @@
     <button id="open-settings" type="button">Settings</button>
   </header>
 
+  <form id="chat-repo">
+    <input id="repo" placeholder="owner/repository (optional)" aria-label="Repository for this chat" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <input id="branch" placeholder="branch" aria-label="Branch for this chat" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+  </form>
+
   <main id="log" aria-live="polite"></main>
 
   <p id="working" role="status" hidden>Working…</p>
@@ -62,10 +67,8 @@
       <p class="hint">Works with any provider once Ollama Cloud is set up, or through your own Ollama server after <code>ollama signin</code>. Searches and addresses are sent to ollama.com. A malicious page could trick the model into sending it your files, so leave this off for private work.</p>
 
       <h3>GitHub (optional)</h3>
-      <label>Repository <input id="repo" placeholder="owner/name" autocomplete="off" spellcheck="false"></label>
-      <label>Branch <input id="branch" placeholder="default branch" autocomplete="off" spellcheck="false"></label>
       <label>Token <input id="github-token" type="password" autocomplete="off" spellcheck="false"></label>
-      <p class="hint">Use a fine-grained token limited to this one repository, with Contents read and write.</p>
+      <p class="hint">Use a fine-grained token with Contents read and write, limited to the repositories you want the agent to use. You pick the repository in each new chat.</p>
 
       <p class="hint">Keys are saved unencrypted in this browser and sent only to the service they belong to.</p>
       <p class="error" id="settings-error" role="alert"></p>
