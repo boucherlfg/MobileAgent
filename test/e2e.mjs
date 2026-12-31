@@ -101,7 +101,8 @@ await page.route(/^(https:|http:\/\/localhost:11434)/, async (route) => {
 
 const idle = () => page.locator("#send").waitFor({ state: "visible" });
 const say = async (text) => { await page.fill("#input", text); await page.click("#send"); };
-const none = () => [json({ message: "Not Found" }, 404), json({ message: "Not Found" }, 404)];
+// A new chat asks for agent.md, then AGENTS.md, then the .agent/skills folder.
+const none = () => [json({ message: "Not Found" }, 404), json({ message: "Not Found" }, 404), json({ message: "Not Found" }, 404)];
 const saveSettings = () => page.click("#settings-form button[type=submit]");
 
 await page.goto(url);
