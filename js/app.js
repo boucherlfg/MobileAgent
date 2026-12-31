@@ -63,10 +63,13 @@ function openChat(id) {
 
 const chatGithub = () => ({ repo: chat.repo, branch: chat.branch, token: settings.githubToken });
 
+/** The repository's .agent/skills, kept on the chat so that the prompt stays complete. */
+const chatSkills = () => (chat.repoSkills ?? []).map((skill) => ({ ...skill, github: chatGithub() }));
+
 function chatTools() {
   return [
     ...githubTools(chatGithub(), confirmChange),
-    ...skillTools(confirmChange),
+    ...skillTools(confirmChange, chatSkills()),
     ...(chat.web ? webTools(webAccess(settings)) : []),
   ];
 }
