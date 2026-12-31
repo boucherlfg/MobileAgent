@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#14161a">
+  <title>MobileAgent</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="title"><strong>MobileAgent</strong><span id="status-line"></span></div>
+    <button id="new-chat" type="button">New chat</button>
+    <button id="open-settings" type="button">Settings</button>
+  </header>
+
+  <main id="log" aria-live="polite"></main>
+
+  <form id="composer">
+    <textarea id="input" rows="2" placeholder="Ask the agent…" aria-label="Message"></textarea>
+    <button id="send" type="submit">Send</button>
+    <button id="stop" type="button" hidden>Stop</button>
+  </form>
+
+  <dialog id="settings">
+    <form id="settings-form">
+      <h2>Settings</h2>
+      <label>Provider <select id="provider"></select></label>
+      <label id="base-url-row">Base URL <input id="base-url" type="url" placeholder="https://host/v1" autocomplete="off"></label>
+      <label>API key <input id="api-key" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="hint" id="key-hint"></p>
+      <label>Model <input id="model" list="model-list" autocomplete="off" spellcheck="false" placeholder="Type a model ID or load the list"></label>
+      <datalist id="model-list"></datalist>
+      <button id="load-models" type="button">Load models</button>
+      <p class="hint" id="models-status" role="status"></p>
+
+      <h3>GitHub (optional)</h3>
+      <label>Repository <input id="repo" placeholder="owner/name" autocomplete="off" spellcheck="false"></label>
+      <label>Branch <input id="branch" placeholder="default branch" autocomplete="off" spellcheck="false"></label>
+      <label>Token <input id="github-token" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="hint">Use a fine-grained token limited to this one repository, with Contents read and write.</p>
+
+      <p class="hint">Keys are saved unencrypted in this browser and sent only to the service they belong to.</p>
+      <p class="error" id="settings-error" role="alert"></p>
+      <menu>
+        <button id="forget-keys" type="button">Forget all keys</button>
+        <button id="cancel-settings" type="button">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="confirm">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-message"></p>
+    <pre id="confirm-detail"></pre>
+    <menu>
+      <button id="confirm-no" type="button">Reject</button>
+      <button id="confirm-yes" type="button" class="primary">Approve</button>
+    </menu>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

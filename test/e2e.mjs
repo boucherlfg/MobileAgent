@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const { chromium } = createRequire(import.meta.url)("playwright");
+const root = fileURLToPath(new URL("..", import.meta.url));
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" };
+
+const server = createServer(async (req, res) => {
+  const path = normalize(new URL(req.url, "http://x").pathname).replace(/\/$/, "/index.html");
+  try {
+    const body = await readFile(join(root, path));
+    res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" }).end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+}).listen(0);
+const url = `http://localhost:${server.address().port}/`;
+
+const sse = (events) => ({
+  status: 200,
+  headers: { "content-type": "text/event-stream", "access-control-allow-origin": "*" },
+  body: events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""),
+});
+const json = (body, status = 200) => ({
+  status, contentType: "application/json",
+  headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body),
+});
+
+// Anthropic-shaped replies
+const aText = (text) => sse([
+  { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+  { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+  { type: "content_block_stop", index: 0 },
+  { type: "message_delta", delta: { stop_reason: "end_turn" } },
+]);
+const aTool = (name, input) => sse([
+  { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } },
+  { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "SIG" } },
+  { type: "content_block_stop", index: 0 },
+  { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_1", name, input: {} } },
+  { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } },
+  { type: "content_block_stop", index: 1 },
+  { type: "message_delta", delta: { stop_reason: "tool_use" } },
+]);
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 390, height: 780 } });
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+
+const queue = [];
+const sent = [];
+await page.route(/^https:/, async (route) => {
+  const req = route.request();
+  if (req.method() === "OPTIONS") {
+    return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" } });
+  }
+  sent.push({ url: req.url(), method: req.method(), headers: req.headers(), body: req.postDataJSON() });
+  const next = queue.shift();
+  assert.ok(next, `unexpected request: ${req.url()}`);
+  await route.fulfill(next);
+});
+
+const idle = () => page.locator("#send").waitFor({ state: "visible" });
+const say = async (text) => { await page.fill("#input", text); await page.click("#send"); };
+const saveSettings = () => page.click("#settings-form button[type=submit]");
+
+await page.goto(url);
+await say("hi");
+assert.match(await page.textContent("#settings-error"), /API key/);
+
+await page.fill("#api-key", "sk-ant-test");
+await page.fill("#repo", "me/project");
+await page.fill("#github-token", "ghp_test");
+await saveSettings();
+
+// Tool loop with an approved commit
+const content = Buffer.from("héllo world\n").toString("base64");
+queue.push(
+  aTool("edit_file", { path: "a.txt", old_text: "world", new_text: "there", message: "Update greeting" }),
+  json({ type: "file", encoding: "base64", sha: "abc", content }),
+  json({ commit: { sha: "1234567890" } }),
+  aText("Done. <img src=x onerror=alert(1)>"),
+);
+await say("change the greeting");
+await page.click("#confirm-yes");
+await page.getByText("Done.").waitFor();
+await idle();
+assert.equal(sent[0].headers["x-api-key"], "sk-ant-test");
+assert.equal(sent[0].headers["anthropic-dangerous-direct-browser-access"], "true");
+assert.equal(sent[0].body.model, "claude-opus-5-6");
+assert.equal(sent[0].body.fallbacks, "default");
+assert.equal(sent[1].headers.authorization, "Bearer ghp_test");
+assert.equal(Buffer.from(sent[2].body.content, "base64").toString(), "héllo there\n");
+assert.equal(sent[3].body.messages[1].content[0].signature, "SIG");
+assert.match(sent[3].body.messages[2].content[0].content, /Committed a.txt/);
+assert.equal(await page.locator("#log img").count(), 0, "model output must stay text");
+
+// A rejected commit writes nothing; a path cannot escape the contents endpoint
+let before = sent.length;
+queue.push(aTool("write_file", { path: "b.txt", content: "x", message: "Add b" }), json({ message: "Not Found" }, 404), aText("Not written."));
+await say("add b");
+await page.click("#confirm-no");
+await page.getByText("Not written.").waitFor();
+await idle();
+assert.equal(sent.slice(before).filter((r) => r.method === "PUT").length, 0);
+
+before = sent.length;
+queue.push(aTool("read_file", { path: "../../../user" }), aText("Refused path."));
+await say("read it");
+await page.getByText("Refused path.").waitFor();
+await idle();
+assert.equal(sent.length - before, 2, "no GitHub request for a traversal path");
+
+// An API error restores the typed message and keeps history clean
+queue.push(json({ error: { message: "bad key" } }, 401));
+await say("again");
+await page.getByText("bad key").waitFor();
+assert.equal(await page.inputValue("#input"), "again");
+
+// Switching provider is saved across reloads and starts a new chat
+await page.click("#open-settings");
+await page.selectOption("#provider", "openrouter");
+await page.fill("#api-key", "sk-or-test");
+queue.push(json({ data: [{ id: "vendor/model-b" }, { id: "vendor/model-a" }] }));
+await page.click("#load-models");
+await page.getByText("2 models").waitFor();
+await page.fill("#model", "vendor/model-a");
+await saveSettings();
+await page.reload();
+assert.match(await page.textContent("#status-line"), /OpenRouter · vendor\/model-a/);
+await page.click("#open-settings");
+assert.equal(await page.inputValue("#provider"), "openrouter");
+await page.selectOption("#provider", "anthropic");
+assert.equal(await page.inputValue("#api-key"), "sk-ant-test", "keys are kept per provider");
+await page.click("#cancel-settings");
+
+// OpenAI-compatible tool loop, with arguments split across chunks
+before = sent.length;
+queue.push(
+  sse([
+    { choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", extra_content: { sig: 1 }, function: { name: "read_file", arguments: '{"path":' } }] } }] },
+    { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }] }, finish_reason: "tool_calls" }] },
+  ]),
+  json({ type: "file", encoding: "base64", sha: "abc", content }),
+  sse([{ choices: [{ delta: { content: "It greets." }, finish_reason: "stop" }] }]),
+);
+await say("what is in a.txt?");
+await page.getByText("It greets.").waitFor();
+await idle();
+assert.equal(sent[before].url, "https://openrouter.ai/api/v1/chat/completions");
+assert.equal(sent[before].headers.authorization, "Bearer sk-or-test");
+const followUp = sent[before + 2].body.messages;
+assert.deepEqual(followUp.map((m) => m.role), ["system", "user", "assistant", "tool"]);
+assert.deepEqual(followUp[2].tool_calls[0].extra_content, { sig: 1 });
+assert.equal(followUp[3].content, "héllo world\n");
+
+await page.reload();
+await page.getByText("It greets.").waitFor();
+
+// Phone layout: nothing scrolls sideways and controls are big enough to tap
+await page.setViewportSize({ width: 320, height: 640 });
+const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+const small = () => page.$$eval("button, input, select, textarea", (nodes) =>
+  nodes.filter((n) => n.checkVisibility() && n.getBoundingClientRect().height < 44).map((n) => n.id));
+assert.ok(await fits());
+assert.deepEqual(await small(), []);
+await page.click("#open-settings");
+assert.ok(await fits());
+assert.deepEqual(await small(), []);
+assert.equal((await page.locator("#settings").boundingBox()).width, 320);
+await page.click("#cancel-settings");
+await page.setViewportSize({ width: 390, height: 780 });
+
+assert.deepEqual(errors, []);
+assert.equal(queue.length, 0);
+if (process.env.SHOTS) {
+  await page.screenshot({ path: join(process.env.SHOTS, "chat.png") });
+  await page.click("#open-settings");
+  await page.screenshot({ path: join(process.env.SHOTS, "settings.png") });
+}
+await browser.close();
+server.close();
+console.log("All checks passed.");

@@ -1,0 +1,152 @@
+const API = "https://api.github.com";
+const MAX_CHARS = 100_000;
+
+export function repoProblem(repo) {
+  if (!repo) return "";
+  const parts = repo.split("/");
+  const ok = parts.length === 2 && parts.every((p) => /^[\w.-]+$/.test(p) && p !== "." && p !== "..");
+  return ok ? "" : "Repository must look like owner/name.";
+}
+
+function encodePath(path) {
+  const parts = String(path).split("/").filter(Boolean);
+  // "." and ".." would be resolved by the URL parser and reach other endpoints.
+  if (!parts.length || parts.some((p) => p === "." || p === "..")) throw new Error(`Invalid path: ${path}`);
+  return parts.map(encodeURIComponent).join("/");
+}
+
+const toBase64 = (text) => {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+};
+
+const fromBase64 = (data) => {
+  const bytes = Uint8Array.from(atob(data.replace(/\s/g, "")), (c) => c.charCodeAt(0));
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error("This is not a UTF-8 text file.");
+  }
+};
+
+/** confirm({title, message, detail}) resolves to true if the user approves. */
+export function githubTools(github, confirm) {
+  if (!github.repo || !github.token || repoProblem(github.repo)) return [];
+  const root = `${API}/repos/${github.repo}`;
+
+  async function call(url, { signal, ...init } = {}) {
+    const response = await fetch(url, {
+      ...init, signal, cache: "no-store",
+      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${github.token}` },
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(`GitHub ${response.status}: ${body.message ?? response.statusText}`);
+      error.status = response.status;
+      throw error;
+    }
+    return body;
+  }
+
+  const ref = () => (github.branch ? `?ref=${encodeURIComponent(github.branch)}` : "");
+
+  async function getFile(path, signal) {
+    const file = await call(`${root}/contents/${encodePath(path)}${ref()}`, { signal });
+    if (Array.isArray(file) || file.type !== "file") throw new Error(`${path} is not a file.`);
+    if (file.encoding !== "base64") throw new Error(`${path} is too large to read (over 1 MB).`);
+    return { sha: file.sha, text: fromBase64(file.content) };
+  }
+
+  async function commit({ path, content, message, sha, detail }, signal) {
+    const approved = await confirm({
+      title: `Commit to ${github.repo}${github.branch ? ` (${github.branch})` : ""}?`,
+      message: `${sha ? "Change" : "Create"} ${path}: ${message}`,
+      detail,
+    });
+    signal.throwIfAborted();
+    if (!approved) throw new Error("The user rejected this change.");
+    const result = await call(`${root}/contents/${encodePath(path)}`, {
+      method: "PUT", signal,
+      body: JSON.stringify({
+        message, content: toBase64(content),
+        ...(sha && { sha }), ...(github.branch && { branch: github.branch }),
+      }),
+    });
+    return `Committed ${path} as ${result.commit.sha.slice(0, 7)}.`;
+  }
+
+  const string = (description) => ({ type: "string", description });
+  const schema = (properties) => ({
+    type: "object", properties, required: Object.keys(properties), additionalProperties: false,
+  });
+
+  return [
+    {
+      name: "list_files",
+      description: "List every file path in the repository.",
+      schema: schema({}),
+      async run(_, signal) {
+        const branch = github.branch || (await call(root, { signal })).default_branch;
+        let tree;
+        try {
+          tree = await call(`${root}/git/trees/${encodeURIComponent(branch)}?recursive=1`, { signal });
+        } catch (error) {
+          if (error.status === 409) return "The repository is empty.";
+          throw error;
+        }
+        const paths = tree.tree.filter((e) => e.type === "blob").map((e) => e.path).join("\n");
+        const partial = tree.truncated || paths.length > MAX_CHARS;
+        return (paths.slice(0, MAX_CHARS) || "No files.") + (partial ? "\n[list truncated]" : "");
+      },
+    },
+    {
+      name: "read_file",
+      description: "Read one text file.",
+      schema: schema({ path: string("Path from the repository root.") }),
+      async run({ path }, signal) {
+        const { text } = await getFile(path, signal);
+        return text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n[file truncated]` : text;
+      },
+    },
+    {
+      name: "edit_file",
+      description: "Replace one exact piece of text in an existing file and commit it.",
+      schema: schema({
+        path: string("Path from the repository root."),
+        old_text: string("Text to replace. Must appear exactly once."),
+        new_text: string("Replacement text."),
+        message: string("Commit message."),
+      }),
+      async run({ path, old_text, new_text, message }, signal) {
+        const { sha, text } = await getFile(path, signal);
+        const parts = text.split(old_text);
+        if (!old_text || parts.length !== 2) {
+          throw new Error(`old_text must appear exactly once; found ${old_text ? parts.length - 1 : 0} matches.`);
+        }
+        return commit({
+          path, message, sha, content: parts.join(new_text),
+          detail: `--- remove\n${old_text}\n\n+++ add\n${new_text}`,
+        }, signal);
+      },
+    },
+    {
+      name: "write_file",
+      description: "Create a file, or replace its whole content, and commit it.",
+      schema: schema({
+        path: string("Path from the repository root."),
+        content: string("Complete new content."),
+        message: string("Commit message."),
+      }),
+      async run({ path, content, message }, signal) {
+        let sha;
+        try {
+          ({ sha } = await getFile(path, signal));
+        } catch (error) {
+          if (error.status !== 404) throw error;
+        }
+        return commit({ path, content, message, sha, detail: content }, signal);
+      },
+    },
+  ];
+}
