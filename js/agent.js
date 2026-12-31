@@ -3,7 +3,7 @@ import { compact, estimateTokens, shouldCompact, updateLimit } from "./context.j
 
 const MAX_STEPS = 25;
 
-export function systemPrompt({ github, web, skills, instructions }) {
+export function systemPrompt({ github, web, skills, repoSkills = [], instructions }) {
   const parts = ["You are MobileAgent, a general-purpose assistant running in a web page, often on a phone. Keep replies short."];
   if (github.repo && github.token) {
     parts.push(`You can read and change files in the GitHub repository ${github.repo}` +
@@ -16,6 +16,10 @@ export function systemPrompt({ github, web, skills, instructions }) {
   if (skills.length) {
     prompt += "\n\nSaved skills. When one fits the request, load it with use_skill first:\n" +
       skills.map((s) => `- ${s.name}: ${s.description}`).join("\n");
+  }
+  if (repoSkills.length) {
+    prompt += `\n\nSkills in this repository, in .agent/skills. Load one with use_skill, which also works ` +
+      `when the request quotes it:\n` + repoSkills.map((s) => `- ${s.name}: ${s.description}`).join("\n");
   }
   if (instructions) {
     prompt += `\n\nThe repository's ${instructions.path} gives instructions for this project. Follow them:\n\n${instructions.text}`;
