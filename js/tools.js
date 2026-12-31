@@ -41,7 +41,7 @@ const MAX_WEB_CHARS = 20_000;
 const INSTRUCTION_FILES = ["agent.md", "AGENTS.md"];
 
 /** Skills kept in the chat's repository: one Markdown file per skill. */
-export const SKILLS_DIR = ".agent/skills";
+const SKILLS_DIR = ".agent/skills";
 const MAX_SKILL_CHARS = 20_000;
 const MAX_REPO_SKILLS = 20;
 
