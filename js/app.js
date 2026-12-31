@@ -2,7 +2,7 @@ import { PROVIDERS, listModels } from "./providers.js";
 import { loadSettings, saveSettings, activeConfig, configProblem, webAccess } from "./settings.js";
 import { runAgent, systemPrompt, repair } from "./agent.js";
 import { compact } from "./context.js";
-import { githubTools, webTools, repoProblem, loadInstructions } from "./tools.js";
+import { githubTools, webTools, repoProblem, loadInstructions, loadRepoSkills } from "./tools.js";
 import { loadSkills, deleteSkill, skillTools } from "./skills.js";
 import {
   chatTitle, currentChat, getChat, listChats, migrateOldChat, putChat, removeChat, renameChat,
