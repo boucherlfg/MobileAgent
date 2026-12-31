@@ -54,7 +54,7 @@ page.on("pageerror", (e) => errors.push(e.message));
 
 const queue = [];
 const sent = [];
-await page.route(/^https:/, async (route) => {
+await page.route(/^(https:|http:\/\/localhost:11434)/, async (route) => {
   const req = route.request();
   if (req.method() === "OPTIONS") {
     return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" } });
@@ -71,7 +71,28 @@ const saveSettings = () => page.click("#settings-form button[type=submit]");
 
 await page.goto(url);
 await say("hi");
-assert.match(await page.textContent("#settings-error"), /API key/);
+assert.match(await page.textContent("#settings-error"), /model/i, "Ollama is the default");
+assert.equal(await page.inputValue("#base-url"), "http://localhost:11434/v1");
+assert.ok(await page.locator("#key-row").isHidden());
+await page.fill("#base-url", "http://192.168.1.5:11434");
+await saveSettings();
+assert.match(await page.textContent("#settings-error"), /https/);
+await page.fill("#base-url", "http://localhost:11434");
+queue.push(json({ data: [{ id: "local-model:8b" }] }));
+await page.click("#load-models");
+await page.getByText("1 models").waitFor();
+await page.fill("#model", "local-model:8b");
+await saveSettings();
+queue.push(sse([{ choices: [{ delta: { content: "Hello from here." }, finish_reason: "stop" }] }]));
+await say("hi");
+await page.getByText("Hello from here.").waitFor();
+await idle();
+assert.equal(sent[0].url, "http://localhost:11434/v1/models");
+assert.equal(sent[1].url, "http://localhost:11434/v1/chat/completions");
+assert.equal(sent[1].headers.authorization, undefined);
+sent.length = 0;
+await page.click("#open-settings");
+await page.selectOption("#provider", "anthropic");
 
 await page.fill("#api-key", "sk-ant-test");
 await page.fill("#repo", "me/project");

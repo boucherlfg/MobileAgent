@@ -1,7 +1,12 @@
 // Every provider is reached with plain fetch, so the page needs no build step
 // and loads no third-party code that could see the API keys.
 
+// A baseUrl of null means the user supplies the server address.
 export const PROVIDERS = {
+  ollama: {
+    label: "Ollama", kind: "openai", needsKey: false,
+    baseUrl: null, defaultUrl: "http://localhost:11434/v1", defaultModel: "",
+  },
   anthropic: {
     label: "Anthropic (Claude)", kind: "anthropic", needsKey: true,
     baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-opus-5-6",
@@ -42,7 +47,9 @@ async function request(url, init) {
     response = await fetch(url, init);
   } catch (error) {
     if (error.name === "AbortError") throw error;
-    throw new Error(`Could not reach ${new URL(url).host}. Check your connection, and that the server allows browser requests.`);
+    const host = new URL(url).host;
+    throw new Error(`Could not reach ${host}. Check that it is running and allows requests from ${location.origin}. ` +
+      "For Ollama, add that address to OLLAMA_ORIGINS and restart it.");
   }
   if (!response.ok) {
     const text = await response.text();

@@ -150,6 +150,7 @@ function confirmChange({ title, message, detail }) {
 }
 
 function setBusy(busy) {
+  $("working").hidden = !busy;
   $("send").hidden = busy;
   $("stop").hidden = !busy;
   $("new-chat").disabled = busy;
@@ -203,13 +204,16 @@ let draft; // edited copy, so Cancel discards everything
 function showProvider() {
   const id = draft.provider;
   const own = draft.providers[id];
-  $("base-url-row").hidden = id !== "custom";
+  const ownServer = PROVIDERS[id].baseUrl === null;
+  $("base-url-row").hidden = !ownServer;
   $("base-url").value = own.baseUrl;
   $("api-key").value = own.apiKey;
   $("model").value = own.model;
   $("model-list").replaceChildren();
   $("models-status").textContent = "";
-  $("key-hint").textContent = id === "custom"
+  $("key-row").hidden = id === "ollama";
+  $("ollama-help").hidden = id !== "ollama";
+  $("key-hint").textContent = id === "ollama" ? "" : id === "custom"
     ? "Leave the key empty if your server needs none. The server must allow requests from this page (CORS)."
     : `Stored separately for ${PROVIDERS[id].label}.`;
 }
@@ -267,10 +271,10 @@ $("settings-form").addEventListener("submit", (event) => {
     token: $("github-token").value.trim(),
   };
   const config = activeConfig(draft);
-  const badUrl = config.id === "custom" && config.baseUrl &&
+  const badUrl = PROVIDERS[config.id].baseUrl === null && config.baseUrl &&
     !/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$))/.test(config.baseUrl);
   const problem = repoProblem(draft.github.repo) ||
-    (badUrl ? "The base URL must use https:// (http:// only for localhost)." : "");
+    (badUrl ? "The server URL must use https:// (http:// works only for localhost)." : "");
   if (problem) return void ($("settings-error").textContent = problem);
 
   settings = draft;
@@ -295,6 +299,8 @@ $("forget-keys").addEventListener("click", () => {
   $("settings").close();
   newChat();
 });
+
+for (const node of document.querySelectorAll(".origin")) node.textContent = location.origin;
 
 $("open-settings").addEventListener("click", () => openSettings());
 $("new-chat").addEventListener("click", newChat);

@@ -5,9 +5,9 @@ const KEY = "mobileagent.settings";
 function defaults() {
   const providers = {};
   for (const [id, p] of Object.entries(PROVIDERS)) {
-    providers[id] = { apiKey: "", model: p.defaultModel, baseUrl: "" };
+    providers[id] = { apiKey: "", model: p.defaultModel, baseUrl: p.defaultUrl ?? "" };
   }
-  return { provider: "anthropic", providers, github: { repo: "", branch: "", token: "" } };
+  return { provider: "ollama", providers, github: { repo: "", branch: "", token: "" } };
 }
 
 export function loadSettings() {
@@ -34,15 +34,17 @@ export function activeConfig(settings) {
   const id = settings.provider;
   const own = settings.providers[id];
   const provider = PROVIDERS[id];
+  let baseUrl = (provider.baseUrl ?? own.baseUrl).replace(/\/+$/, "");
+  // Accept the plain server address that Ollama prints.
+  if (id === "ollama" && baseUrl && !baseUrl.endsWith("/v1")) baseUrl += "/v1";
   return {
     id,
     label: provider.label,
     kind: provider.kind,
     apiKey: own.apiKey,
     model: own.model,
-    // Only the custom provider takes a URL from the user, so a saved key
-    // for a named provider can never be sent anywhere else.
-    baseUrl: (provider.baseUrl ?? own.baseUrl).replace(/\/+$/, ""),
+    // Hosted providers have fixed URLs, so their saved keys can't be sent elsewhere.
+    baseUrl,
   };
 }
 
