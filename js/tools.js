@@ -85,18 +85,19 @@ export async function loadRepoSkills(github, signal) {
     throw error;
   }
   const files = entries.filter((e) => e.type === "file" && /\.md$/i.test(e.name)).slice(0, MAX_REPO_SKILLS);
-  const skills = await Promise.all(files.map(async (file) => {
+  const skills = [];
+  // One at a time: a burst of parallel requests would get rate limited sooner.
+  for (const file of files) {
     try {
       const { text } = await repo.getFile(file.path, signal);
       // The description comes from the top of the file, so the rest can be left out.
       const { description } = skillParts(text.slice(0, 4000));
-      return { name: file.name.replace(/\.md$/i, ""), description, path: file.path };
+      skills.push({ name: file.name.replace(/\.md$/i, ""), description, path: file.path });
     } catch (error) {
-      if (error.status === 404) return null; // deleted while we were looking
-      throw error;
+      if (error.status !== 404) throw error; // deleted while we were looking
     }
-  }));
-  return skills.filter(Boolean);
+  }
+  return skills;
 }
 
 /** The instructions in one skill file of the repository, without its front matter. */
