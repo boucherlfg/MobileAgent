@@ -351,7 +351,7 @@ await page.fill("#api-key", "");
 await page.selectOption("#provider", "openrouter");
 await page.check("#web");
 await saveSettings();
-before = sent.length + 2;
+before = sent.length + 3;
 queue.push(
   ...none(),
   sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "w1", function: { name: "web_search", arguments: '{"query":"news"}' } }] }, finish_reason: "tool_calls" }] }]),
