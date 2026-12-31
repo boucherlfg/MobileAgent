@@ -268,8 +268,10 @@ await idle();
 await page.click("#new-chat");
 await page.fill("#repo", "me/project");
 before = sent.length;
+const fileJson = (text) => json({ type: "file", encoding: "base64", sha: "s", content: Buffer.from(text).toString("base64") });
 queue.push(
-  json({ type: "file", encoding: "base64", sha: "m", content: Buffer.from("Always answer in French.").toString("base64") }),
+  fileJson("Always answer in French."),
+  json({ message: "Not Found" }, 404),
   oTool("use_skill", { name: "haiku" }),
   oText("Voici."),
 );
@@ -277,10 +279,11 @@ await say("write a haiku");
 await page.getByText("Voici.").waitFor();
 await idle();
 assert.equal(sent[before].url, "https://api.github.com/repos/me/project/contents/agent.md");
-const prompt = sent[before + 1].body.messages[0].content;
+assert.equal(sent[before + 1].url, "https://api.github.com/repos/me/project/contents/.agent/skills");
+const prompt = sent[before + 2].body.messages[0].content;
 assert.match(prompt, /- haiku: Write haiku/);
 assert.match(prompt, /Always answer in French/);
-assert.equal(sent[before + 2].body.messages.at(-1).content, "Use 5-7-5.");
+assert.equal(sent[before + 3].body.messages.at(-1).content, "Use 5-7-5.");
 await page.getByText("Loaded agent.md").waitFor();
 
 await page.click("#open-settings");
