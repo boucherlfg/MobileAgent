@@ -37,7 +37,7 @@ function newChat({ repo = "", branch = "" } = {}) {
   const config = activeConfig(settings);
   chat = {
     id: crypto.randomUUID(), title: "", updated: Date.now(), provider: config.id, model: config.model,
-    web: webEnabled(), repo, branch, system: "", history: [], log: [],
+    web: webEnabled(), repo, branch, system: "", history: [], log: [], repoSkills: [],
   };
   saveChat();
   renderLog();
