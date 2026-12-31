@@ -40,19 +40,72 @@ const MAX_WEB_CHARS = 20_000;
 
 const INSTRUCTION_FILES = ["agent.md", "AGENTS.md"];
 
+/** Skills kept in the chat's repository: one Markdown file per skill. */
+export const SKILLS_DIR = ".agent/skills";
+const MAX_SKILL_CHARS = 20_000;
+const MAX_REPO_SKILLS = 20;
+
 /** The project instructions at the repository root: {path, text}, or null if there are none. */
 export async function loadInstructions(github, signal) {
-  const read = githubTools(github).find((t) => t.name === "read_file");
-  if (!read) return null;
+  const repo = repoClient(github);
+  if (!repo) return null;
   for (const path of INSTRUCTION_FILES) {
     try {
-      const text = await read.run({ path }, signal);
+      const { text } = await repo.getFile(path, signal);
       return { path, text: text.slice(0, MAX_WEB_CHARS) };
     } catch (error) {
       if (error.status !== 404) throw error;
     }
   }
   return null;
+}
+
+/** A skill file is Markdown; a leading --- block may hold a "description:" line. */
+function skillParts(text) {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
+  const instructions = (front ? front[2] : text).trim();
+  const given = front ? /^description:\s*(.+)$/m.exec(front[1])?.[1] : "";
+  const first = instructions.split("\n").find((line) => line.trim()) ?? "";
+  const description = (given || first).replace(/^#+\s*/, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  return { instructions, description };
+}
+
+/**
+ * The skills in the chat's repository without their instructions, so that they
+ * cost little context: [{name, description, path}]. Read one with readRepoSkill.
+ */
+export async function loadRepoSkills(github, signal) {
+  const repo = repoClient(github);
+  if (!repo) return [];
+  let entries;
+  try {
+    entries = await repo.getDirectory(SKILLS_DIR, signal);
+  } catch (error) {
+    if (error.status === 404) return []; // this repository has no skills
+    throw error;
+  }
+  const files = entries.filter((e) => e.type === "file" && /\.md$/i.test(e.name)).slice(0, MAX_REPO_SKILLS);
+  const skills = await Promise.all(files.map(async (file) => {
+    try {
+      const { text } = await repo.getFile(file.path, signal);
+      const { description } = skillParts(text.slice(0, MAX_SKILL_CHARS));
+      return { name: file.name.replace(/\.md$/i, ""), description, path: file.path };
+    } catch (error) {
+      if (error.status === 404) return null; // deleted while we were looking
+      throw error;
+    }
+  }));
+  return skills.filter(Boolean);
+}
+
+/** The instructions in one skill file of the repository, without its front matter. */
+export async function readRepoSkill(github, path, signal) {
+  const repo = repoClient(github);
+  if (!repo) throw new Error("This chat has no repository, so its skills can't be read.");
+  const { text } = await repo.getFile(path, signal);
+  const { instructions } = skillParts(text.slice(0, MAX_SKILL_CHARS));
+  if (!instructions) throw new Error(`The skill file ${path} has no instructions.`);
+  return instructions;
 }
 
 /**
